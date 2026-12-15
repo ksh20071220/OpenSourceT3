@@ -13,15 +13,18 @@
  *
  * TODO(오승민):
  *   [ ] 출력 후처리 강화 (postProcess): 형식 정리, 안전성 필터링, 출처 표시
- *   [ ] 긴 대화 요약 기억 연동 (memory.js)
+ *   [x] 작업방의 고정 조건·현재 진행 상황·이전 요청 요약과 슈퍼바이징 적용
  *   [ ] 요청별 사용 토큰·예상 비용 표시
  */
 import { AppError, ErrCode } from '../common/errors.js'
 import { loadConfig, isConfigured, modelForTier } from '../common/config.js'
 import { getProvider } from '../common/providers.js'
 import { getPurpose, purposeGuide, purposeReminder } from '../common/purposes.js'
-import { getPersona, buildPersonaPrompt, buildBaselinePrompt } from '../persona/persona.js'
-import { loadHistory, appendMessages, recentMessages, getChat } from '../memory/memory.js'
+import { reverseSchedule } from './schedule.js'
+import { budgetText, reviewBudget } from './budget.js'
+import { getPersona, specialtyFor, buildPersonaPrompt, buildBaselinePrompt } from '../persona/persona.js'
+import { loadChatContext, appendMessages } from '../memory/memory.js'
+import { workPrompt } from './supervision.js'
 import { openaiCompat } from './providers/openaiCompat.js'
 import { anthropic } from './providers/anthropic.js'
 import { testProvider } from './providers/test.js'
@@ -61,13 +64,14 @@ function postProcess(text) {
 }
 
 /**
- * 시스템 지시문 만들기: 안전 지시문 → 캐릭터 설명 → 사용 목적
+ * 시스템 지시문 만들기: 안전 지시문 → 캐릭터 설명 → 사용 목적 → 고정된 작업 안내
  * (안전 지시문이 항상 맨 앞이라 캐릭터 설정으로 덮어쓸 수 없다)
  */
-export function buildSystemPrompt({ characterPrompt, purpose }) {
+export function buildSystemPrompt({ characterPrompt, purpose, guidance }) {
   const parts = [SAFETY_PROMPT, characterPrompt]
   const guide = purposeGuide(purpose)
   if (guide) parts.push(`[이번 대화의 목적: ${purpose.name}]\n${guide}`)
+  if (guidance) parts.push(guidance)
   return parts.filter(Boolean).join('\n\n')
 }
 
@@ -102,8 +106,8 @@ export function buildChatMessages(history, purpose, text) {
  *
  * 내부에서 하는 일
  *   1. 페르소나를 불러와 캐릭터 설명문을 만든다 (baseline이면 이름만 넣은 단순 프롬프트)
- *   2. 이 대화방의 이전 대화에서 최근 부분만 고른다 (다른 대화방·목적의 대화는 섞지 않는다)
- *   3. 안전 지시문 + 캐릭터 설명 + 목적 지시문 + 대화 기록 + 입력으로 요청
+ *   2. 이 작업방의 최근 대화, 오래된 조건 요약과 관련된 발췌를 읽는다
+ *   3. 안전 지시문 + 캐릭터 설명 + 목적 지시문 + 작업 안내 + 기록 + 작업 자료 + 입력으로 요청
  *   4. 목적의 tier로 모델을 골라 스트리밍으로 받는다
  *   5. 입력과 답변을 대화 기록에 저장한다 (중단돼도 받은 데까지 저장)
  *
@@ -127,12 +131,20 @@ export async function apiChat({ personaId, chatId, purpose = null, userText, bas
   const record = await getPersona(personaId)
   if (!record) throw new AppError(ErrCode.NOT_FOUND, `캐릭터 없음: ${personaId}`)
   // 대화방이 (다른 탭에서) 지워졌으면 AI를 부르기 전에 알린다 — 요금만 나가고 답을 저장하지 못하는 일이 없게
-  if (chatId && !(await getChat(personaId, chatId))) throw new AppError(ErrCode.NOT_FOUND, '대화방을 찾을 수 없습니다')
+  const context = await loadChatContext(personaId, chatId, text)
+  const { history, work, related } = context
+  const { guidance, prefix, mode, deadline } = workPrompt({ work, related, persona: baseline ? null : record.persona, purpose })
   const characterPrompt = baseline ? buildBaselinePrompt(record.persona) : buildPersonaPrompt(record.persona, purpose, text)
-  const system = buildSystemPrompt({ characterPrompt, purpose })
-
-  const history = recentMessages(await loadHistory(personaId, chatId))
-  const messages = buildChatMessages(history, purpose, text)
+  const system = buildSystemPrompt({ characterPrompt, purpose, guidance })
+  const specialty = baseline ? null : specialtyFor(record.persona, purpose?.id)
+  const yuuka = !baseline && record.origin === 'preset' && record.id === 'yuuka'
+  const planner = !!(yuuka && specialty && purpose?.id === 'work_planning')
+  const schedule = planner ? reverseSchedule(text, work.deadline) : null
+  const budget = purpose?.id === 'work_budget' ? reviewBudget(text) : null
+  let check = ''
+  if (schedule) check = '[현재 입력의 소요 시간 계산]\n' + schedule + '\n\n'
+  if (budget?.status === 'ok') check = '[현재 입력의 원화 검산 참고값]\n' + budgetText(budget) + '\n\n'
+  const messages = buildChatMessages(history, purpose, prefix + check + text)
 
   let received = ''
   const purposeId = purpose?.id ?? null
@@ -149,7 +161,11 @@ export async function apiChat({ personaId, chatId, purpose = null, userText, bas
         received += c
         onChunk?.(c)
       },
-      meta: { personaName: record.persona?.character?.name, purposeName: purpose?.name, baseline, historyCount: history.length },
+      meta: {
+        personaName: record.persona?.character?.name, purposeName: purpose?.name, baseline, historyCount: history.length,
+        work, mode, deadline, category: purpose?.category, specialty, budget,
+        yuuka, planner, schedule,
+      },
     })
     const final = postProcess(reply)
     await appendMessages(
@@ -158,7 +174,7 @@ export async function apiChat({ personaId, chatId, purpose = null, userText, bas
         { role: 'user', content: text, purposeId },
         { role: 'assistant', content: final, purposeId, ...answeredBy },
       ],
-      chatId,
+      context.chatId,
     )
     return final
   } catch (e) {
@@ -170,7 +186,7 @@ export async function apiChat({ personaId, chatId, purpose = null, userText, bas
           { role: 'user', content: text, purposeId },
           { role: 'assistant', content: `${received.trim()} …(중단됨)`, purposeId, ...answeredBy },
         ],
-        chatId,
+        context.chatId,
       ).catch(() => {})
     }
     throw e

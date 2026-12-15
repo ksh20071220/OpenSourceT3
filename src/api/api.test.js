@@ -5,7 +5,7 @@ import { normalizeMessages } from './providers/anthropic.js'
 import { readSSE, requestJson } from './http.js'
 import { saveConfig } from '../common/config.js'
 import { savePersona } from '../persona/persona.js'
-import { loadHistory, createChat } from '../memory/memory.js'
+import { appendMessages, loadHistory, createChat, updateChat } from '../memory/memory.js'
 import { clearLocalData } from '../storage/storage.js'
 import { getPurpose } from '../common/purposes.js'
 import yunseo from '../assets/personas/yunseo.json'
@@ -155,6 +155,85 @@ describe('테스트 모드 대화', () => {
 describe('설정이 없으면', () => {
   it('NOT_CONFIGURED', async () => {
     await expect(apiChat({ personaId, userText: 'a' })).rejects.toMatchObject({ code: 'NOT_CONFIGURED' })
+  })
+})
+
+describe('작업 기억과 슈퍼바이징', () => {
+  const purpose = getPurpose('work_summary')
+  const work = {
+    goal: '분기별 매출 분석', note: '본문 3문단 · 표 한 개', deadline: '2001-02-03T04:05',
+    tasks: [{ id: '1', text: '원자료 수집', done: true }, { id: '2', text: '표 만들기', done: false }],
+  }
+  let chatId
+  beforeEach(async () => {
+    await savePersona({
+      ...yunseo, supervision: { mode: 'gentle', instructions: '한 번에 지시 하나', feedback: '피드백은 두 줄' },
+    }, { id: personaId })
+    chatId = (await createChat(personaId, { purposeId: purpose.id, work })).chatId
+  })
+
+  it('사용자가 쓴 작업 자료와 발췌는 사용자 메시지로만 보내고 원문은 그대로 저장한다', async () => {
+    saveConfig({ provider: 'openai', apiKey: 'test', modelLight: 'mini' })
+    const fetchMock = vi.fn(async () => sseResponse(['data: {"choices":[{"delta":{"content":"요약"},"finish_reason":"stop"}]}\n\n']))
+    vi.stubGlobal('fetch', fetchMock)
+    const other = await createChat(personaId, { work: { note: '다른 작업방의 메모' } })
+    await appendMessages(personaId, [{ role: 'user', content: '다른 작업방의 매출' }], other.chatId)
+    await appendMessages(personaId, [
+      { role: 'user', content: '올해 수치만 포함' },
+      { role: 'assistant', content: '매출은 3억 원' },
+      ...Array.from({ length: 20 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: String(i) })),
+    ], chatId)
+    await apiChat({ personaId, chatId, purpose, userText: '매출 요약' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const { messages } = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(messages).toHaveLength(22)
+    expect(messages[0].content.startsWith(SAFETY_PROMPT)).toBe(true)
+    expect(messages[0].content).toContain('부드러운 상사형')
+    for (const value of [work.goal, work.note, '올해 수치만 포함', '매출은 3억 원', '2001-02-03', '초과', '1/2', '표 만들기', '한 번에 지시 하나', '피드백은 두 줄']) {
+      expect(messages[0].content).not.toContain(value)
+      expect(messages.at(-1).content).toContain(value)
+    }
+    expect(JSON.stringify(messages)).not.toContain('다른 작업방')
+    expect(messages.at(-1).role).toBe('user')
+    expect(messages.at(-1).content.endsWith('매출 요약')).toBe(true)
+    expect((await loadHistory(personaId, chatId)).at(-2).content).toBe('매출 요약')
+  })
+
+  it('방별 유형이 페르소나보다 우선하며 끄면 개인 지시와 피드백도 보내지 않는다', async () => {
+    saveConfig({ provider: 'claude', apiKey: 'test', modelLight: 'light' })
+    const fetchMock = vi.fn(async () => sseResponse(['event: content_block_delta\ndata: {"delta":{"type":"text_delta","text":"답"}}\n\n']))
+    vi.stubGlobal('fetch', fetchMock)
+    const ask = async (mode, baseline = false) => {
+      await updateChat(personaId, chatId, { work: { mode } })
+      await apiChat({ personaId, chatId, purpose, userText: '확인', baseline })
+      return JSON.parse(fetchMock.mock.calls.at(-1)[1].body)
+    }
+    const strict = await ask('strict')
+    expect(strict.system).toContain('스파르타식 상사형')
+    expect(strict.system).not.toContain('부드러운 상사형')
+    expect(strict.messages.at(-1).content).toContain('한 번에 지시 하나')
+    const off = await ask('off')
+    expect(off.system).not.toContain('[슈퍼바이징 ·')
+    expect(JSON.stringify(off)).not.toMatch(/한 번에 지시 하나|피드백은 두 줄/)
+    expect(off.messages.at(-1).content).toContain(work.note)
+    const baseline = await ask('', true)
+    expect(JSON.stringify(baseline)).not.toMatch(/부드러운 상사형|한 번에 지시 하나/)
+  })
+
+  it('키 없는 시연도 진행, 지연, 완료와 유형 차이를 반영한다', async () => {
+    saveConfig({ provider: 'test' })
+    const ask = () => apiChat({ personaId, chatId, purpose, userText: '점검해 주세요' })
+    const gentle = await ask()
+    expect(gentle).toContain('부드러운 상사형')
+    expect(gentle).toContain('1/2 완료')
+    expect(gentle).toContain('표 만들기')
+    expect(gentle).toContain('마감은 지났지만')
+    await updateChat(personaId, chatId, { work: { mode: 'strict' } })
+    expect(await ask()).toMatch(/스파르타식 상사형[\s\S]+마감이 지났습니다/)
+    await updateChat(personaId, chatId, { work: { status: 'done' } })
+    expect(await ask()).not.toMatch(/초과|마감이 지났습니다|지금 할 일/)
+    await updateChat(personaId, chatId, { work: { mode: 'off' } })
+    expect(await ask()).not.toContain('상사형')
   })
 })
 
