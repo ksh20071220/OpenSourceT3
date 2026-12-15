@@ -15,12 +15,12 @@
 ## 2. 호출 흐름
 
 ```
-[ui] 캐릭터 선택 → 목적 선택 → 메시지 입력
+[ui] 업무 목표와 목적, 페르소나, 상사 유형 선택 → 작업방 저장 → 요청 입력
    └─ api.apiChat({ personaId, chatId, purpose, userText, onChunk })
         ├─ persona.getPersona()           캐릭터 불러오기
         ├─ persona.buildPersonaPrompt()   필요한 부분만 고른 설명문 (baseline이면 buildBaselinePrompt)
-        ├─ memory.loadHistory(personaId, chatId) → recentMessages()   이 대화방의 최근 대화
-        ├─ 안전 지시문 + 설명문 + 목적 지시문 + 대화 + 입력 → AI 회사 (목적 tier로 모델 선택, 스트리밍)
+        ├─ memory.loadChatContext(personaId, chatId, userText) → 작업 조건, 최근 20개, 요약, 관련 발췌
+        ├─ 안전 지시문 + 설명문 + 목적·감독 지시문 + 최근 대화 + 작업 자료·입력 → AI 회사 (목적 tier로 모델 선택, 스트리밍)
         └─ memory.appendMessages()        입력·답변 저장
 
 [ui] 캐릭터 만들기(검색) — 2단계
@@ -74,7 +74,7 @@ storage.* 는 항상 브라우저(IndexedDB)에 먼저 저장하고, 로그인�
 | `apiSearch({ query, system?, signal?, config? })` | `Promise<{ text, sources: [{title, url}] }>` | AI 회사 내장 웹 검색 (고성능 모델) |
 | `apiListModels(config?)` | `Promise<string[]>` | 이 키로 쓸 수 있는 모델 (요금 없음) |
 | `apiTestConnection(config?)` | `Promise<true>` | 키 확인 |
-| `buildSystemPrompt({ characterPrompt, purpose })` | `string` | 안전 지시문 → 캐릭터 설명 → 목적(`purposeGuide`). 안전 지시문이 항상 맨 앞 |
+| `buildSystemPrompt({ characterPrompt, purpose, guidance? })` | `string` | 안전 지시문 → 캐릭터 설명 → 목적(`purposeGuide`). 안전 지시문이 항상 맨 앞 |
 | `buildChatMessages(history, purpose, text)` | `Array<{role, content}>` | 보낼 메시지. 기록이 `REMIND_AFTER`(6)개 이상이거나 직전 목적과 다르면 이번 입력 앞에 목적 알림(저장 안 함) |
 | `SAFETY_PROMPT` | `string` | 고정 안전 지시문 (약화·끄기 금지) |
 
@@ -94,15 +94,15 @@ storage.* 는 항상 브라우저(IndexedDB)에 먼저 저장하고, 로그인�
 
 | 함수 | 반환 | 설명 |
 |---|---|---|
-| `createChat(personaId, { purposeId?, title?, baseline? })` | `Promise<ChatSummary>` | 새 대화방. `baseline` 이면 비교용 단순 프롬프트 대화방 |
+| `createChat(personaId, { purposeId?, title?, baseline?, work? })` | `Promise<ChatSummary>` | 새 대화방. `baseline` 이면 비교용 단순 프롬프트 대화방 |
 | `listChats(personaId)` | `Promise<ChatSummary[]>` | 이 캐릭터의 대화방 (최근 순, 빈 대화방 포함) |
 | `getChat(personaId, chatId)` | `Promise<ChatSummary \| null>` | |
-| `updateChat(personaId, chatId, { purposeId?, title? })` | `Promise<ChatSummary>` | 목적을 바꿔 이어 할 때, 이름 바꾸기. 없으면 `NOT_FOUND` |
+| `updateChat(personaId, chatId, { purposeId?, title?, work? })` | `Promise<ChatSummary>` | 목적·이름 수정과 작업 조건 부분 갱신. 없으면 `NOT_FOUND` |
 | `loadHistory(personaId, chatId?)` | `Promise<Message[]>` | 없으면 `[]` |
 | `appendMessages(personaId, messages, chatId?)` | `Promise<void>` | `user` / `assistant` 만 저장. 없는 `chatId` 면 `NOT_FOUND`, 대화방이 하나도 없고 `chatId` 를 생략하면 새로 만듦 |
 | `clearHistory(personaId, chatId?)` | `Promise<void>` | `chatId` 면 그 대화방만, 생략하면 이 캐릭터의 대화방 전부 (캐릭터 삭제 때) |
 | `recentMessages(history, n=20)` | `Message[]` | LLM에 보낼 최근 부분 |
-| `listConversations()` | `Promise<ChatSummary[]>` | 대화 목록 화면용: 모든 캐릭터의 대화방 (메시지 있는 것만, 최근 순) |
+| `listConversations()` | `Promise<ChatSummary[]>` | 모든 페르소나의 작업방. 메시지가 있거나 작업 조건을 명시적으로 저장한 방을 최근 순으로 반환 |
 | `RECENT_MESSAGES` | `20` | |
 
 ```js
@@ -111,8 +111,28 @@ storage.* 는 항상 브라우저(IndexedDB)에 먼저 저장하고, 로그인�
 // provider·model 은 AI 답변(assistant)에만 붙는다. 어느 회사·모델이 답했는지 (회사별 일관성 비교용)
 
 /** ChatSummary — 대화방 요약 (화면용) */
-{ personaId, chatId, purposeId: string|null, title: string, baseline: boolean, last: Message|null, count, createdAt, updatedAt }
+{ personaId, chatId, purposeId: string|null, title: string, baseline: boolean, hasWork: boolean, work: Work, last: Message|null, count, createdAt, updatedAt }
 ```
+
+### 작업 조건과 요약
+
+```ts
+type Work = {
+  goal: string
+  note: string
+  deadline: string // 기기 현지 시각을 쓰는 datetime-local 값 또는 빈 문자열
+  mode: '' | 'off' | 'gentle' | 'strict'
+  tasks: Array<{ id: string, text: string, done: boolean }>
+  status: 'todo' | 'doing' | 'done'
+  summary: string // 직접 수정할 수 없는 로컬 발췌
+}
+```
+
+- `normalizeWork(work)`는 기존 자료나 잘못된 값에 기본값을 채운다. `WORK_LIMITS`는 목표 300자, 메모 2,000자, 할 일 30개와 항목당 160자로 제한한다.
+- `supervisionMode(work, persona)`는 방에 지정한 값을 우선한다. 빈 문자열이면 페르소나의 기본값을 따르고, 기본값이 없으면 끈다. 비교 모드에서는 페르소나 기본값을 사용하지 않는다.
+- `loadChatContext(personaId, chatId, userText)`는 같은 방에서 `{chatId, work, history, related}`를 가져온다. `appendMessages`가 대화 앞부분의 사용자 요청을 최대 6개 뽑아 `summary`에 저장한다. 현 요청과 겹치는 키워드가 있는 과거 메시지는 중복을 줄여 최대 3개까지 추가한다.
+- `api/supervision.js`가 상사 유형별 지침을 고른다. 사용자가 작성한 조건, 지시 방식, 피드백 방식 및 기억은 이번 요청의 사용자 메시지 앞에 JSON으로 첨부하고 대화 원문은 그대로 둔다.
+- 처음 메시지를 보낸 작업은 시작 전에서 진행 중으로 바뀐다. 작업 완료는 사용자가 직접 표시한다.
 
 ## 6. storage/ — 오승민
 
@@ -153,8 +173,9 @@ storage.* 는 항상 브라우저(IndexedDB)에 먼저 저장하고, 로그인�
 | `getPersona(id)` | `Promise<Record \| null>` | |
 | `savePersona(persona, { id?, origin?, sources?, generation? })` | `Promise<Record>` | 형식이 틀리면 `INVALID_ARG` 던지고 저장 안 함. `id` 가 있으면 덮어쓰기 (`generation` 은 그대로 유지) |
 | `deletePersona(id)` | `Promise<void>` | 대화 기록도 같이 삭제 |
-| `createPersonaFromSearch({ name, source?, keywords?, onProgress?, signal?, config?, crossCheck? })` | `Promise<Record>` | 검색으로 만들기. `config` 는 쓸 회사 설정 (`configFor(id)`), 생략하면 지금 고른 회사. `crossCheck` 는 같이 조사할 다른 회사 설정 배열 (교차 검증) |
-| `createPersonaFromText({ name, source?, text, onProgress?, signal?, config?, crossCheck? })` | `Promise<Record>` | 설정 글로 만들기 |
+| `createPersonaFromSearch({ name, source?, keywords?, onProgress?, signal?, config?, crossCheck?, supervision?, autoWork? })` | `Promise<Record>` | 검색으로 만들기. `config` 는 쓸 회사 설정 (`configFor(id)`), 생략하면 지금 고른 회사. `crossCheck` 는 같이 조사할 다른 회사 설정 배열 (교차 검증) |
+| `createPersonaFromText({ name, source?, text, onProgress?, signal?, config?, crossCheck?, supervision?, autoWork? })` | `Promise<Record>` | 설정 글로 만들기 |
+| `specialtyFor(persona, purposeId)` | `object 또는 null` | 현재 업무에 적용할 특화 업무 한 개 |
 | `importPersonaJson(text)` / `exportPersonaJson(record)` | `Record` / `string` | 파일 가져오기·내보내기 |
 | `ensureSamples()` | `Promise<void>` | 샘플(윤서·한결, 자체 창작)을 샘플마다 한 번씩 넣기. 지운 샘플은 다시 안 생김 |
 | `validatePersona(p)` | `{ ok, errors[], warnings[] }` | |
@@ -164,7 +185,7 @@ storage.* 는 항상 브라우저(IndexedDB)에 먼저 저장하고, 로그인�
 
 ```js
 /** Record (저장 기록) */
-{ id, persona: 페르소나 JSON, origin: 'search'|'text'|'form'|'import'|'sample', sources: [{title, url}], generation?, createdAt, updatedAt }
+{ id, persona: 페르소나 JSON, origin: 'search'|'text'|'form'|'import'|'sample'|'preset', sources: [{title, url}], generation?, createdAt, updatedAt }
 
 /** generation — AI로 만든 경우 어느 회사·모델이 했는지. 만들기는 2단계: 고성능 조사·추론(researchers) → 저비용 정리(structuredBy)
  *  교차 검증으로 메모가 여러 개면 합치기는 고성능. error 는 오류 종류(ErrCode)만 저장 */
@@ -182,6 +203,8 @@ storage.* 는 항상 브라우저(IndexedDB)에 먼저 저장하고, 로그인�
 |---|---|
 | `/` | 홈 (내 캐릭터) |
 | `/setup` | AI 연결 |
+| `/create?mode=search` | 이름, 작품명과 추가 키워드로 웹 조사. 생성 화면은 `autoWork: true`로 근거 기반 특화 업무와 슈퍼바이징을 요청한다. `supervision`을 직접 지정하면 수동 값이 우선한다. |
+| `/new?persona=yuuka&specialty=0` | 저장된 프로필의 특화 업무를 선택해 목표, 업무 유형, 체크리스트를 채운다. |
 | `/create`, `/create/form` | 새 캐릭터 만들기, 직접 입력 |
 | `/characters/:id`, `/characters/:id/edit` | 프로필 + 이어서 대화하기(대화방 목록) + 목적 선택(새 대화방), 수정 |
 | `/chat/:id?p=목적ID[&c=기타 글][&b=1]` | 새 대화 (`b=1` 은 비교용 단순 프롬프트). 첫 메시지 때 대화방을 만들고 아래 주소로 바뀜 |

@@ -14,12 +14,10 @@
    git --version
    ```
 
-4. 저장소를 받고 실행합니다.
+4. 이 업무 버전의 소스 ZIP을 풀고 package.json이 있는 폴더에서 실행합니다.
 
    ```bash
-   git clone https://github.com/ksh20071220/OpenSourceT3.git
-   cd OpenSourceT3
-   npm install        # 처음 한 번 (라이브러리 설치)
+   npm ci        # 처음 한 번 (라이브러리 설치)
    npm run dev        # 브라우저에서 http://localhost:5173 열기
    ```
 
@@ -33,11 +31,12 @@ npm test          # 테스트만
 npm run check     # 테스트 + 빌드  ← PR 올리기 전에 꼭
 npm run build     # 배포용 빌드 → dist/
 npm run preview   # 빌드 결과 미리 보기
+npm run standalone # 설치 없이 열 수 있는 HTML 생성
 ```
 
 ### AI 없이 개발하기
 
-앱에서 **AI 연결하기 → 테스트 모드**를 고르면 키 없이 더미 답변으로 모든 화면을 확인할 수 있습니다. 요금이 들지 않습니다.
+홈에서 **키 없이 테스트** 또는 **AI 연결하기 → 테스트 모드**를 고르면 키 없이 더미 답변으로 모든 화면을 확인할 수 있습니다. 요금이 들지 않습니다.
 
 ## 2. 자주 생기는 문제
 

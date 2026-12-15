@@ -9,7 +9,7 @@ export const TEST_PROVIDER = Object.freeze({
   id: 'test',
   name: '테스트 모드 (API 키 없이 더미 답변)',
   api: 'test',
-  guide: ['API 키 없이 화면과 흐름을 확인하는 모드입니다. 답변은 미리 정해진 더미 문장입니다.'],
+  guide: ['API 키 없이 화면과 흐름을 확인합니다. 원화 예산 검산과 유우카 예시의 마감 역산은 기기에서 계산하고, AI 피드백은 예시로 표시합니다.'],
   note: '실제 AI는 호출하지 않으므로 요금이 나가지 않습니다.',
 })
 
