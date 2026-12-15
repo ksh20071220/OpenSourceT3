@@ -28,7 +28,8 @@
 import { AppError, ErrCode, isAbortError } from '../common/errors.js'
 import { loadConfig, modelForTier } from '../common/config.js'
 import { apiComplete, apiSearch } from '../api/api.js'
-import { SCHEMA_VERSION, validatePersona } from './schema.js'
+import { WORK_NOTES, WORK_FORMAT, citedSources, reconcileWorkProfile } from './workProfile.js'
+import { safeSourceUrl, DEFAULT_SUPERVISION, SCHEMA_VERSION, validatePersona } from './schema.js'
 
 /** 특징 메모 형식 (A 단계 결과). 문장 대신 짧은 항목으로 써서 고성능 출력 토큰을 줄인다 */
 const NOTES_FORMAT = `특징 메모 형식 (짧은 항목으로, 완성된 문장이 아니어도 된다):
@@ -38,7 +39,7 @@ const NOTES_FORMAT = `특징 메모 형식 (짧은 항목으로, 완성된 문�
 [가치관] 항목들
 [말투] 어조 | 존댓말/반말 | 감정 표현 정도 | 예시 대사 2~4개 (한국어)
 [행동 원칙] 어떤 상황에서 → 어떻게 행동 | 우선순위 | 예외(있으면) | 근거 E1  (3~8개, 새로운 상황에서도 판단할 수 있게 구체적으로)
-[전문] 잘하는 분야 / 못하는 분야
+[전문] 도울 수 있는 업무와 학습 분야 / 한계 (각각 근거 포함)
 [불확실] 자료로 확인 못 한 점 (추론했으면 "추론"이라고 표시)`
 
 const REASONING_RULES = `규칙:
@@ -46,6 +47,8 @@ const REASONING_RULES = `규칙:
 - 자료에 직접 나온 특성은 "직접 나옴", 자료를 바탕으로 추론한 특성은 "추론"으로 표시하고 확신을 낮춘다.
 - 근거끼리 모순되면 신뢰도가 높은 쪽을 따르고, 모순 자체는 [불확실]에 적는다.
 - 자료로 확인할 수 없는 중요한 부분은 지어내지 말고 [불확실]에 남긴다.
+- 행적과 발언에서 우선순위, 근거를 판단한 기준, 오류를 바로잡은 방식을 찾는다. 근거가 있으면 과제에 적용할 수 있는 [행동 원칙]으로 쓴다.
+- 전문성은 실제 수행한 일에 근거해 구체적으로 적고 자격이나 실적을 지어내지 않는다.
 - 모든 내용은 한국어로 쓴다.`
 
 /** A 단계 (검색으로 만들기): 검색 + 추론을 한 번에 */
@@ -127,12 +130,17 @@ export function extractJson(text) {
 }
 
 /** 입력값으로 이름·작품명을 고정하고 빠진 기본 필드 채우기 */
-function finalize(p, { name, source }) {
+function finalize(p, { name, source, autoWork, manual }) {
   p.schema_version = SCHEMA_VERSION
   p.character = { ...(p.character || {}) }
   if (name) p.character.name = name
   if (source) p.character.source = source
   if (!p.character.source) p.character.source = '알 수 없음'
+  p.supervision = (autoWork && !manual ? p.supervision : undefined) ?? { ...DEFAULT_SUPERVISION }
+  if (!autoWork) delete p.specialties
+  if (autoWork && Array.isArray(p.evidence)) {
+    for (const e of p.evidence) if (e && typeof e === 'object' && !safeSourceUrl(e.url)) delete e.url
+  }
   return p
 }
 
@@ -189,10 +197,11 @@ async function researchAll(configs, researchOne, { onProgress, signal }) {
  * B 단계: 메모 → JSON → 형식 검사 → 고치기 (저비용 한 번, 그래도 안 되면 고성능 한 번)
  * 메모가 하나면 옮겨 적기라 저비용, 여러 개면 합치는 판단이 필요해서 고성능.
  */
-async function structure({ notes, name, source, config, signal, onProgress }) {
-  const meta = { name, source }
+async function structure({ notes, name, source, config, signal, onProgress, supervision, autoWork }) {
+  const meta = { name, source, autoWork, manual: !!supervision }
   const merging = notes.length > 1
-  const system = merging ? MERGE_SYSTEM : STRUCTURE_SYSTEM
+  const extra = autoWork ? WORK_FORMAT : ''
+  const system = (merging ? MERGE_SYSTEM : STRUCTURE_SYSTEM) + extra
   const tier = merging ? 'heavy' : 'light'
   const body = merging
     ? notes.map((n, i) => `[조사자 ${i + 1}의 특징 메모]\n${prefixEvidenceIds(n.notes, i)}`).join('\n\n')
@@ -221,7 +230,7 @@ async function structure({ notes, name, source, config, signal, onProgress }) {
       `아래 페르소나 JSON에 형식 오류가 있다. 오류를 고친 JSON 객체 하나만 다시 출력해라.\n\n` +
       `[오류]\n${check.errors.map((e) => `- ${e}`).join('\n')}\n\n[JSON]\n${JSON.stringify(persona)}`
     try {
-      persona = finalize(extractJson(await apiComplete({ system: STRUCTURE_SYSTEM, prompt: fixPrompt, tier, json: true, signal, meta, config })), meta)
+      persona = finalize(extractJson(await apiComplete({ system: STRUCTURE_SYSTEM + extra, prompt: fixPrompt, tier, json: true, signal, meta, config })), meta)
       check = validatePersona(persona)
       fixedBy = tier
     } catch (e) {
@@ -230,6 +239,8 @@ async function structure({ notes, name, source, config, signal, onProgress }) {
     }
   }
   if (!check.ok) throw new AppError(ErrCode.PARSE, `페르소나 형식 오류: ${check.errors.join(', ')}`)
+  // 수동 피드백 문구는 조사와 형식 수정 요청이 모두 끝난 뒤 로컬에서 적용한다.
+  if (supervision) persona.supervision = { ...supervision }
   const usedTier = merging || fixedBy === 'heavy' ? 'heavy' : 'light'
   return { persona, structuredBy: { ...who(config, usedTier), ...(fixedBy ? { fixedBy } : {}) } }
 }
@@ -280,7 +291,7 @@ function mergeSources(notes) {
  * @param {object[]} [req.crossCheck] 같이 조사할 다른 회사 설정들 (교차 검증). 비우면 한 회사로만
  * @returns {Promise<GenerateResult>}
  */
-export async function generateFromSearch({ name, source = '', keywords = '', onProgress, signal, config, crossCheck }) {
+export async function generateFromSearch({ name, source = '', keywords = '', onProgress, signal, config, crossCheck, supervision, autoWork = false }) {
   const n = String(name || '').trim()
   if (!n) throw new AppError(ErrCode.INVALID_ARG, '캐릭터 이름을 입력하세요')
   const configs = configList(config, crossCheck)
@@ -291,8 +302,8 @@ export async function generateFromSearch({ name, source = '', keywords = '', onP
   const { notes, researchers, structurer } = await researchAll(
     configs,
     async (cfg) => {
-      const r = await apiSearch({ query, system: RESEARCH_SYSTEM, signal, config: cfg })
-      return { notes: r.text, sources: r.sources || [] }
+      const r = await apiSearch({ query, system: RESEARCH_SYSTEM + (autoWork ? WORK_NOTES : ''), signal, config: cfg })
+      return { notes: r.text, sources: autoWork ? citedSources(r.sources || []) : r.sources || [] }
     },
     { onProgress, signal },
   )
@@ -302,7 +313,8 @@ export async function generateFromSearch({ name, source = '', keywords = '', onP
     ...x,
     notes: x.sources?.length ? `${x.notes}\n\n[출처 목록]\n${x.sources.map((s, i) => `${i + 1}. ${s.title} — ${s.url}`).join('\n')}` : x.notes,
   }))
-  const { persona, structuredBy } = await structure({ notes: withSources, name: n, source, config: structurer, signal, onProgress })
+  const { persona, structuredBy } = await structure({ notes: withSources, name: n, source, config: structurer, signal, onProgress, supervision, autoWork })
+  if (autoWork) reconcileWorkProfile(persona, sources, true)
   return { persona, sources, generation: { researchers, structuredBy } }
 }
 
@@ -318,7 +330,7 @@ export async function generateFromSearch({ name, source = '', keywords = '', onP
  * @param {object[]} [req.crossCheck] 같이 추론할 다른 회사 설정들
  * @returns {Promise<GenerateResult>}
  */
-export async function generateFromText({ name, source = '', text, onProgress, signal, config, crossCheck }) {
+export async function generateFromText({ name, source = '', text, onProgress, signal, config, crossCheck, supervision, autoWork = false }) {
   const n = String(name || '').trim()
   const t = String(text || '').trim()
   if (!n) throw new AppError(ErrCode.INVALID_ARG, '캐릭터 이름을 입력하세요')
@@ -329,9 +341,10 @@ export async function generateFromText({ name, source = '', text, onProgress, si
 
   const { notes, researchers, structurer } = await researchAll(
     configs,
-    async (cfg) => ({ notes: await apiComplete({ system: NOTES_SYSTEM, prompt, tier: 'heavy', signal, config: cfg, meta: { name: n, source: src } }), sources: [] }),
+    async (cfg) => ({ notes: await apiComplete({ system: NOTES_SYSTEM + (autoWork ? WORK_NOTES : ''), prompt, tier: 'heavy', signal, config: cfg, meta: { name: n, source: src } }), sources: [] }),
     { onProgress, signal },
   )
-  const { persona, structuredBy } = await structure({ notes, name: n, source: src, config: structurer, signal, onProgress })
+  const { persona, structuredBy } = await structure({ notes, name: n, source: src, config: structurer, signal, onProgress, supervision, autoWork })
+  if (autoWork) reconcileWorkProfile(persona, [], false)
   return { persona, sources: [], generation: { researchers, structuredBy } }
 }

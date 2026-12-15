@@ -53,11 +53,22 @@ describe('2단계 생성', () => {
     expect(calls[1].body.messages[1].content).toContain('[성격] 다정함') // 메모를 넘김
     expect(calls[1].body.messages[1].content).toContain('https://ex.com/a') // 실제 출처 목록도 같이
     expect(r.persona.character.name).toBe('윤서')
+    expect(r.persona.supervision.mode).toBe('off') // 모델이 쓴 strict 값이 사용자의 선택을 대신하지 않음
     expect(r.sources).toEqual([{ title: '공식', url: 'https://ex.com/a' }])
     expect(r.generation).toEqual({
       researchers: [{ provider: 'openai', model: 'gpt-heavy', ok: true }],
       structuredBy: { provider: 'openai', model: 'gpt-light' },
     })
+  })
+
+  it('직접 고른 지시·피드백은 저장하되 인물 조사나 정리 요청에 보내지 않는다', async () => {
+    stubFetch((url) => (url.endsWith('/responses') ? searchReply('자료') : chatReply(VALID)))
+    const supervision = { mode: 'gentle', instructions: '별도 지시 내용', feedback: '별도 피드백 내용' }
+    const rec = await createPersonaFromSearch({ name: '윤서', config: OPENAI, supervision })
+    expect(rec.persona.supervision).toEqual(supervision)
+    expect(calls).toHaveLength(2)
+    expect(JSON.stringify(calls)).not.toContain('별도 지시 내용')
+    expect(JSON.stringify(calls)).not.toContain('별도 피드백 내용')
   })
 
   it('설정 글로 만들기: 고성능이 메모, 저비용이 JSON', async () => {
