@@ -29,7 +29,7 @@ afterEach(() => {
 describe('화면', () => {
   it('처음 열면 AI 연결 안내와 샘플 캐릭터', async () => {
     renderAt('/')
-    expect(await screen.findByText('윤서')).toBeTruthy()
+    expect((await screen.findByLabelText('페르소나')).value).toBe('yunseo')
     expect(screen.getAllByText('AI 연결하기').length).toBeGreaterThan(0)
   })
 
@@ -61,8 +61,8 @@ describe('화면', () => {
     fireEvent.click(await screen.findByText('변경')) // 키가 있는 Gemini 카드 펼치기
     fireEvent.click(await screen.findByText('모델 목록 불러오기'))
     await screen.findByText(/대화용 모델 2개/)
-    expect(screen.getByLabelText('일상 대화용 (저비용)').value).toBe('gemini-3.8-flash')
-    expect(screen.getByLabelText('캐릭터 생성·어려운 작업용 (고성능)').value).toBe('gemini-3.8-flash')
+    expect(screen.getByLabelText('일반 업무·대화용 (저비용)').value).toBe('gemini-3.8-flash')
+    expect(screen.getByLabelText('자료 조사·복잡한 업무용 (고성능)').value).toBe('gemini-3.8-flash')
   })
 
   it('목록에 없는 이름을 직접 썼으면 그대로 둔다 (별칭일 수 있음)', async () => {
@@ -72,8 +72,8 @@ describe('화면', () => {
     fireEvent.click(await screen.findByText('변경'))
     fireEvent.click(await screen.findByText('모델 목록 불러오기'))
     await screen.findByText(/대화용 모델 2개/)
-    expect(screen.getByLabelText('일상 대화용 (저비용)').value).toBe('claude-haiku-4-5')
-    expect(screen.getByLabelText('캐릭터 생성·어려운 작업용 (고성능)').value).toBe('claude-sonnet-4-5-20250929')
+    expect(screen.getByLabelText('일반 업무·대화용 (저비용)').value).toBe('claude-haiku-4-5')
+    expect(screen.getByLabelText('자료 조사·복잡한 업무용 (고성능)').value).toBe('claude-sonnet-4-5-20250929')
   })
 
   it('설정에는 화면(어두운 화면) 항목이 없다', async () => {
@@ -99,7 +99,7 @@ describe('회사별 키', () => {
     expect(screen.getByText('OpenAI (ChatGPT) 저장')).toBeTruthy() // 처음엔 첫 카드가 펼쳐져 있음
     fireEvent.click(screen.getByText('Google Gemini'))
     fireEvent.change(screen.getByLabelText('API 키'), { target: { value: 'g-key' } })
-    fireEvent.change(screen.getByLabelText('일상 대화용 (저비용)'), { target: { value: 'gemini-3.8-flash' } })
+    fireEvent.change(screen.getByLabelText('일반 업무·대화용 (저비용)'), { target: { value: 'gemini-3.8-flash' } })
     fireEvent.click(screen.getByText('Google Gemini 저장'))
     expect(await screen.findByText('시작하기')).toBeTruthy()
     expect(loadSettings()).toMatchObject({ current: 'gemini', providers: { gemini: { apiKey: 'g-key', modelLight: 'gemini-3.8-flash' } } })
@@ -111,7 +111,7 @@ describe('회사별 키', () => {
     fireEvent.click(await screen.findByLabelText(/테스트 모드/))
     expect(loadSettings().current).toBe('test')
     fireEvent.change(screen.getByLabelText('API 키'), { target: { value: 'sk-o' } }) // 펼쳐진 OpenAI 카드
-    fireEvent.change(screen.getByLabelText('일상 대화용 (저비용)'), { target: { value: 'mini' } })
+    fireEvent.change(screen.getByLabelText('일반 업무·대화용 (저비용)'), { target: { value: 'mini' } })
     fireEvent.click(screen.getByText('OpenAI (ChatGPT) 저장'))
     expect(await screen.findByText('OpenAI (ChatGPT) 연결을 저장했어요.')).toBeTruthy()
     expect(loadSettings().current).toBe('openai')
@@ -135,8 +135,11 @@ describe('회사별 키', () => {
     expect(fetchMock).not.toHaveBeenCalled()
     expect((await loadHistory('yunseo')).at(-1).provider).toBe('test')
 
-    // Gemini 로 바꿔서 보내기
-    fireEvent.change(select, { target: { value: 'gemini' } })
+    // 저장된 작업방 전환이 끝난 뒤 현재 보이는 회사 선택기에서 변경한다.
+    await screen.findByLabelText('대화방 이름 바꾸기')
+    await waitFor(() => expect(screen.getByLabelText('대화할 AI 회사').disabled).toBe(false))
+    fireEvent.change(screen.getByLabelText('대화할 AI 회사'), { target: { value: 'gemini' } })
+    expect(screen.getByLabelText('대화할 AI 회사').value).toBe('gemini')
     fireEvent.change(screen.getByLabelText('메시지'), { target: { value: '다시 안녕' } })
     await waitFor(() => expect(screen.getByLabelText('보내기').disabled).toBe(false)) // 대화방 정보를 읽는 동안은 못 보냄
     fireEvent.click(screen.getByLabelText('보내기'))
@@ -162,10 +165,10 @@ describe('회사별 키', () => {
     const select = screen.getByLabelText('사용할 AI')
     expect([...select.options].map((o) => o.textContent)).toEqual(['Claude · sonnet', '테스트 모드'])
     fireEvent.change(select, { target: { value: 'test' } })
-    fireEvent.change(screen.getByLabelText(/캐릭터 이름/), { target: { value: '하루' } })
+    fireEvent.change(screen.getByLabelText(/페르소나 이름/), { target: { value: '하루' } })
     fireEvent.change(screen.getByLabelText(/설정 글/), { target: { value: '조용하지만 친구를 위해서라면 앞장서는 고등학생 탐정.' } })
     fireEvent.click(screen.getAllByText('만들기').find((el) => el.closest('form')))
-    expect(await screen.findByText(/캐릭터를 만들었어요/, {}, { timeout: 4000 })).toBeTruthy()
+    expect(await screen.findByText(/페르소나를 만들었어요/, {}, { timeout: 4000 })).toBeTruthy()
     expect(loadSettings().current).toBe('test') // 다음에도 이 회사가 기본값
   })
 
@@ -187,7 +190,7 @@ describe('회사별 키', () => {
     fireEvent.change(screen.getByLabelText('사용할 AI'), { target: { value: 'openai' } })
     const cross = screen.getByLabelText(/Claude로도 따로 조사해서 교차 검증/) // 테스트 모드는 교차 검증에서 뺀다
     fireEvent.click(cross)
-    fireEvent.change(screen.getByLabelText(/캐릭터 이름/), { target: { value: '하루' } })
+    fireEvent.change(screen.getByLabelText(/페르소나 이름/), { target: { value: '하루' } })
     fireEvent.click(screen.getAllByText('만들기').find((el) => el.closest('form')))
     expect(await screen.findByText('만든 방법', {}, { timeout: 4000 })).toBeTruthy()
     expect(screen.getByText('교차 검증')).toBeTruthy()
@@ -278,7 +281,7 @@ describe('대화방', () => {
     await appendMessages('yunseo', [{ role: 'user', content: '연애 고민', purposeId: 'talk_love' }], love.chatId)
     await createChat('yunseo', { purposeId: 'study_math' }) // 빈 대화방은 목록에 안 보임
     renderAt('/characters/yunseo')
-    const rooms = within((await screen.findByText('이어서 대화하기')).closest('section'))
+    const rooms = within((await screen.findByText('이어서 작업하기')).closest('section'))
     // 메시지가 있는 대화방 2개만 (빈 대화방 제외). 순서는 최근 순이라 같은 시각이면 바뀔 수 있어 정렬해서 비교
     expect(rooms.getAllByRole('link').map((a) => a.getAttribute('href')).sort()).toEqual([`/chat/yunseo/${first}`, `/chat/yunseo/${love.chatId}`].sort())
     expect(rooms.getByText('연애 상담')).toBeTruthy()
@@ -401,16 +404,15 @@ describe('캐릭터 만들기 중단', () => {
     )
     renderAt('/create')
     fireEvent.click(await screen.findByText('설정 글로 만들기'))
-    fireEvent.change(screen.getByLabelText(/캐릭터 이름/), { target: { value: '하루' } })
+    fireEvent.change(screen.getByLabelText(/페르소나 이름/), { target: { value: '하루' } })
     fireEvent.change(screen.getByLabelText(/설정 글/), { target: { value: '조용하지만 친구를 위해서라면 앞장서는 고등학생 탐정.' } })
     fireEvent.click(screen.getAllByText('만들기').find((el) => el.closest('form')))
     expect(await screen.findByRole('status')).toBeTruthy() // 진행 표시
     fireEvent.click(screen.getAllByText('홈')[0]) // 메뉴로 다른 화면
     await waitFor(() => expect(aborted).toBe(true))
-    expect(await screen.findByText('윤서')).toBeTruthy() // 홈에 그대로
+    expect(await screen.findByRole('heading', { name: '어떤 업무를 시작할까요?' })).toBeTruthy() // 홈에 그대로
   })
 })
-
 
 // [담당: 곽수호] 키 저장 전에 확인하되, 회사별 저장과 기존 대화방 기능은 유지한다.
 describe('OpenAI·FactChat 연결 확인', () => {

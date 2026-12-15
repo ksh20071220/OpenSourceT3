@@ -96,10 +96,10 @@ describe('처음 시작 화면', () => {
     renderAt('/')
     expect(await screen.findByText('Google로 시작하기')).toBeTruthy()
     fireEvent.click(screen.getByText('로그인 없이 써 보기'))
-    expect(await screen.findByText('내 캐릭터')).toBeTruthy()
+    expect(await screen.findByText('어떤 업무를 시작할까요?')).toBeTruthy()
     cleanup()
     renderAt('/')
-    expect(await screen.findByText('내 캐릭터')).toBeTruthy()
+    expect(await screen.findByText('어떤 업무를 시작할까요?')).toBeTruthy()
     expect(screen.queryByText('Google로 시작하기')).toBeNull()
   })
 
@@ -117,7 +117,7 @@ describe('처음 시작 화면', () => {
   it('로그인한 사람은 시작 화면을 건너뛴다', async () => {
     auth.user = { id: 'u1', email: 'a@b.c' }
     renderAt('/')
-    expect(await screen.findByText('내 캐릭터')).toBeTruthy()
+    expect(await screen.findByText('어떤 업무를 시작할까요?')).toBeTruthy()
     expect(screen.queryByText('Google로 시작하기')).toBeNull()
   })
 })
@@ -180,7 +180,7 @@ describe('로그인 후 API 키 팝업', () => {
     fireEvent.click(await screen.findByText('아니요'))
     cleanup()
     renderAt('/')
-    await screen.findByText('내 캐릭터')
+    await screen.findByText('어떤 업무를 시작할까요?')
     await new Promise((r) => setTimeout(r, 50))
     expect(screen.queryByText('저장된 API 키를 불러오시겠습니까?')).toBeNull()
   })
@@ -220,7 +220,7 @@ describe('로그인 후 API 키 팝업', () => {
     vault.info = savedInfo()
     saveConfig({ ...KEY_CFG, rememberKey: true })
     renderAt('/')
-    await screen.findByText('내 캐릭터')
+    await screen.findByText('어떤 업무를 시작할까요?')
     await new Promise((r) => setTimeout(r, 50))
     expect(screen.queryByText('저장된 API 키를 불러오시겠습니까?')).toBeNull()
     expect(screen.queryByText(/계정에 저장할까요/)).toBeNull()
@@ -238,7 +238,7 @@ describe('로그인 후 API 키 팝업', () => {
   it('테스트 모드 키는 저장하자고 묻지 않는다', async () => {
     saveConfig({ provider: 'test' })
     renderAt('/')
-    await screen.findByText('내 캐릭터')
+    await screen.findByText('어떤 업무를 시작할까요?')
     await new Promise((r) => setTimeout(r, 50))
     expect(screen.queryByText('이 API 키를 계정에 저장할까요?')).toBeNull()
   })

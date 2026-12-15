@@ -21,7 +21,7 @@ export function EditScreen() {
   if (id && !rec)
     return (
       <Page>
-        <PageHeader title="캐릭터를 찾을 수 없어요" back="/" />
+        <PageHeader title="페르소나를 찾을 수 없어요" back="/personas" />
       </Page>
     )
 
@@ -30,7 +30,7 @@ export function EditScreen() {
     try {
       const saved = await savePersona(persona, id ? { id } : { origin: 'form' })
       refreshData()
-      toast(id ? '저장했어요.' : `'${persona.character.name}' 캐릭터를 만들었어요.`)
+      toast(id ? '저장했어요.' : `'${persona.character.name}' 페르소나를 만들었어요.`)
       nav(`/characters/${saved.id}`)
     } catch (e) {
       toastError(e)

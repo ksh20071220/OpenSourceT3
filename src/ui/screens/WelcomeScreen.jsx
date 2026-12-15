@@ -43,9 +43,9 @@ export function WelcomeGate({ children }) {
 }
 
 const POINTS = [
-  { icon: 'search', text: '이름만 넣으면 AI가 자료를 찾아 캐릭터의 성격·말투·행동 원칙을 만들어요' },
+  { icon: 'search', text: '목표와 마감을 기록하고, 내게 맞는 상사 유형을 골라 진도와 결과물을 점검해요' },
   { icon: 'key', text: '내 API 키로 써요. 키는 비밀번호로 잠가서만 계정에 저장돼요' },
-  { icon: 'chat', text: '로그인하면 캐릭터와 대화를 다른 기기에서도 이어서 써요' },
+  { icon: 'chat', text: '로그인하면 다른 기기에서도 작업방과 페르소나를 그대로 쓸 수 있어요' },
 ]
 
 export function WelcomeScreen() {
@@ -65,7 +65,7 @@ export function WelcomeScreen() {
           T3
         </span>
         <h1 className="mt-5 text-2xl font-extrabold tracking-tight">OpenSourceT3</h1>
-        <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">근거로 만드는 캐릭터 채팅</p>
+        <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">업무와 학습을 돕는 AI 작업방</p>
 
         <ul className="mt-8 space-y-3 text-left">
           {POINTS.map((p) => (

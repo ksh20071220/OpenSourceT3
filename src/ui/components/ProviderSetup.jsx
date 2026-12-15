@@ -3,7 +3,7 @@
  * [담당: 곽수호]   첫 설정 화면과 설정 화면에서 같이 쓴다.
  *
  * 카드마다 키 발급 안내 → 키 입력 → 모델 고르기 → 저장. 회사마다 따로 저장되고,
- * 대화·캐릭터 만들기 화면에서 키를 넣은 회사 중 하나를 골라 쓴다.
+ * 작업방·페르소나 만들기 화면에서 키를 넣은 회사 중 하나를 골라 쓴다.
  * 맨 아래 공통 옵션: 키 기억하기, 계정에도 저장(로그인한 경우), 테스트 모드.
  */
 import { useEffect, useId, useRef, useState } from 'react'
@@ -189,13 +189,13 @@ function ProviderForm({ id: fieldId, provider: p, saved, onSaved }) {
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="text-xs font-semibold text-stone-500" htmlFor={`${fieldId}-light`}>
-                  일상 대화용 (저비용)
+                  일반 업무·대화용 (저비용)
                 </label>
                 <input id={`${fieldId}-light`} className="input mt-1" list={listId} value={draft.modelLight} onChange={(e) => set({ modelLight: e.target.value.trim() })} placeholder="'모델 목록 불러오기'를 누르면 추천값이 채워져요" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-stone-500" htmlFor={`${fieldId}-heavy`}>
-                  캐릭터 생성·어려운 작업용 (고성능)
+                  자료 조사·복잡한 업무용 (고성능)
                 </label>
                 <input id={`${fieldId}-heavy`} className="input mt-1" list={listId} value={draft.modelHeavy} onChange={(e) => set({ modelHeavy: e.target.value.trim() })} placeholder="비우면 저비용 모델 사용" />
               </div>
@@ -261,7 +261,7 @@ export function ProviderSetup({ onDone, doneText = '시작하기' }) {
   return (
     <div className="space-y-4">
       <p className="text-sm text-stone-600 dark:text-stone-400">
-        쓰고 싶은 회사의 API 키를 넣으세요. 하나만 넣어도 되고, 여러 개 넣으면 대화·캐릭터 만들기 화면에서 골라 쓸 수 있어요.
+        쓰고 싶은 회사의 API 키를 넣으세요. 하나만 넣어도 되고, 여러 개 넣으면 작업방·페르소나 만들기 화면에서 골라 쓸 수 있어요.
       </p>
 
       <div className="space-y-3">
@@ -297,7 +297,7 @@ export function ProviderSetup({ onDone, doneText = '시작하기' }) {
                 setTestMode(on)
                 if (on && !currentProvider()) setCurrentProvider('test')
               })
-              toast(on ? '테스트 모드를 켰어요. 대화 화면에서 "테스트 모드"를 고를 수 있어요.' : '테스트 모드를 껐어요.')
+              toast(on ? '테스트 모드를 켰어요. 작업방에서 "테스트 모드"를 고를 수 있어요.' : '테스트 모드를 껐어요.')
             }}
           />
           <span>

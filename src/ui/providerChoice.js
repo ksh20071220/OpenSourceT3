@@ -9,7 +9,7 @@
 const CHAT_PROVIDER_KEY = 'ost3.chatProvider'
 
 /** 화면에 보여 줄 짧은 이름 */
-const SHORT_NAMES = { openai: 'ChatGPT', gemini: 'Gemini', claude: 'Claude', test: '테스트 모드' }
+const SHORT_NAMES = { openai: 'ChatGPT', gemini: 'Gemini', claude: 'Claude', factchat: 'FactChat', test: '테스트 모드' }
 
 export function providerLabel(id) {
   return SHORT_NAMES[id] || id || ''
