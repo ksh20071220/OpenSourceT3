@@ -3,7 +3,7 @@
  * [담당: 손석현]   규격은 docs/INTERFACE.md, 형식은 docs/persona-schema.md
  *
  * 저장 기록 모양 (storage/personasStore)
- *   { id, persona, origin: 'search'|'form'|'text'|'import'|'sample', sources: [{title, url}], generation?, createdAt, updatedAt }
+ *   { id, persona, origin: 'search'|'form'|'text'|'import'|'sample'|'preset', sources: [{title, url}], generation?, createdAt, updatedAt }
  *   generation: AI로 만든 경우 어느 회사·모델이 조사하고 정리했는지 (generate.js 설명 참고)
  *
  * 사용하는 쪽: ui/ (목록·만들기·편집), api/ (대화할 때 설명문)
@@ -19,6 +19,7 @@ import yunseo from '../assets/personas/yunseo.json'
 import hangyeol from '../assets/personas/hangyeol.json'
 
 export { validatePersona, emptyPersona, SCHEMA_VERSION, buildPersonaPrompt, buildBaselinePrompt }
+export { DEFAULT_SUPERVISION, SUPERVISION_LIMIT, SPECIALTY_LIMITS, SPECIALTY_PURPOSES, specialtyFor } from './schema.js'
 
 /** @returns {Promise<Array<object>>} 최근에 바뀐 순 */
 export function listPersonas() {
@@ -77,8 +78,8 @@ export async function importPersonaJson(text) {
  * 검색으로 만들기 + 저장 (generate.js 설명 참고)
  * config 로 쓸 회사를 고른다 (생략하면 지금 고른 회사). crossCheck 로 다른 회사들도 같이 조사시켜 교차 검증한다.
  */
-export async function createPersonaFromSearch({ name, source, keywords, onProgress, signal, config, crossCheck }) {
-  const { persona, sources, generation } = await generateFromSearch({ name, source, keywords, onProgress, signal, config, crossCheck })
+export async function createPersonaFromSearch({ name, source, keywords, onProgress, signal, config, crossCheck, supervision, autoWork }) {
+  const { persona, sources, generation } = await generateFromSearch({ name, source, keywords, onProgress, signal, config, crossCheck, supervision, autoWork })
   onProgress?.({ percent: 95, step: '저장 중' })
   const rec = await savePersona(persona, { origin: 'search', sources, generation })
   onProgress?.({ percent: 100, step: '완료' })
@@ -86,8 +87,8 @@ export async function createPersonaFromSearch({ name, source, keywords, onProgre
 }
 
 /** 설정 글로 만들기 + 저장. config 로 쓸 회사를, crossCheck 로 같이 추론할 회사들을 고른다 */
-export async function createPersonaFromText({ name, source, text, onProgress, signal, config, crossCheck }) {
-  const { persona, generation } = await generateFromText({ name, source, text, onProgress, signal, config, crossCheck })
+export async function createPersonaFromText({ name, source, text, onProgress, signal, config, crossCheck, supervision, autoWork }) {
+  const { persona, generation } = await generateFromText({ name, source, text, onProgress, signal, config, crossCheck, supervision, autoWork })
   onProgress?.({ percent: 95, step: '저장 중' })
   const rec = await savePersona(persona, { origin: 'text', generation })
   onProgress?.({ percent: 100, step: '완료' })

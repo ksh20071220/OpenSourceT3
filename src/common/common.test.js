@@ -22,11 +22,11 @@ import { AppError, ErrCode, errorMessage } from './errors.js'
 import { newId, isValidId } from './ids.js'
 
 describe('사용 목적', () => {
-  it('26개 목적이 4개 분류로 나뉜다', () => {
-    expect(listPurposes()).toHaveLength(26)
+  it('27개 목적이 4개 분류로 나뉜다', () => {
+    expect(listPurposes()).toHaveLength(27)
     const by = purposesByCategory()
     expect(Object.keys(by)).toEqual(CATEGORIES)
-    expect(Object.values(by).flat()).toHaveLength(26)
+    expect(Object.values(by).flat()).toHaveLength(27)
   })
   it('기타 목적은 입력한 글로 만든다', () => {
     expect(makeCustomPurpose('  ')).toBeNull()

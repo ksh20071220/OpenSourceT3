@@ -102,7 +102,7 @@ export function SettingsScreen() {
         <Section id="account" title="계정">
           {!cloudEnabled ? (
             <p className="text-sm text-stone-500 dark:text-stone-400">
-              이 사이트에는 로그인 기능이 설정되어 있지 않아요. 캐릭터와 대화는 이 브라우저에만 저장돼요.
+              이 사이트에는 로그인 기능이 설정되어 있지 않아요. 페르소나와 작업방·대화는 이 브라우저에만 저장돼요.
             </p>
           ) : user ? (
             <div className="space-y-5">
@@ -120,7 +120,7 @@ export function SettingsScreen() {
                   로그아웃
                 </button>
               </div>
-              <p className="text-xs text-stone-500 dark:text-stone-400">캐릭터와 대화 기록이 계정에 저장돼 다른 기기에서도 이어서 쓸 수 있어요.</p>
+              <p className="text-xs text-stone-500 dark:text-stone-400">페르소나와 작업방·대화 기록이 계정에 저장돼 다른 기기에서도 이어서 쓸 수 있어요.</p>
 
               <div className="rounded-xl bg-stone-100 p-4 dark:bg-stone-800/60">
                 <p className="flex items-center gap-1.5 text-sm font-semibold">
@@ -170,7 +170,7 @@ export function SettingsScreen() {
           ) : (
             <div className="space-y-3">
               <p className="text-sm text-stone-600 dark:text-stone-300">
-                로그인은 선택이에요. 로그인하면 캐릭터와 대화 기록, 그리고 비밀번호로 잠근 API 키를 다른 기기에서도 이어서 쓸 수 있어요. 처음이면 자동으로
+                로그인은 선택이에요. 로그인하면 페르소나와 작업방·대화 기록, 그리고 비밀번호로 잠근 API 키를 다른 기기에서도 이어서 쓸 수 있어요. 처음이면 자동으로
                 가입돼요.
               </p>
               <GoogleButton className="w-full sm:w-auto" />
@@ -197,7 +197,7 @@ export function SettingsScreen() {
               이 브라우저 데이터 삭제
             </button>
           </div>
-          <p className="hint mt-3">백업 파일에는 캐릭터와 대화 기록이 들어 있고, API 키는 들어 있지 않아요.</p>
+          <p className="hint mt-3">백업 파일에는 페르소나와 작업방·대화 기록이 들어 있고, API 키는 들어 있지 않아요.</p>
         </Section>
 
         <Section id="about" title="정보">
@@ -209,10 +209,10 @@ export function SettingsScreen() {
             </li>
             <li>
               <a href="https://github.com/ksh20071220/OpenSourceT3" target="_blank" rel="noreferrer" className="text-brand-700 hover:underline dark:text-brand-400">
-                소스 코드 (GitHub)
+                원본 프로젝트 (GitHub)
               </a>
             </li>
-            <li className="text-stone-500">OpenSourceT3 v0.2 · GPL v3 · 1반 3팀</li>
+            <li className="text-stone-500">OpenSourceT3 v0.4 · 업무 워크스페이스 · GPL v3</li>
           </ul>
         </Section>
       </div>
@@ -230,10 +230,10 @@ export function SettingsScreen() {
         {confirm === 'key'
           ? '다른 기기에서 더 이상 불러올 수 없게 돼요. 이 브라우저에 있는 키는 그대로 남아요.'
           : confirm === 'account'
-          ? '계정에 저장된 캐릭터와 대화 기록, 잠가 둔 API 키가 모두 삭제되고, 이 기기에 있는 사본도 지워져요. 되돌릴 수 없어요.'
+          ? '계정에 저장된 페르소나와 작업방·대화 기록, 잠가 둔 API 키가 모두 삭제되고, 이 기기에 있는 사본도 지워져요. 되돌릴 수 없어요.'
           : user
             ? '이 브라우저에 있는 사본만 지워져요. 계정에 저장된 데이터는 다시 로그인하면 내려받아요.'
-            : '이 브라우저에 저장된 캐릭터와 대화 기록이 모두 지워져요. 필요하면 먼저 백업하세요.'}
+            : '이 브라우저에 저장된 페르소나와 작업방·대화 기록이 모두 지워져요. 필요하면 먼저 백업하세요.'}
       </ConfirmModal>
 
       <Modal

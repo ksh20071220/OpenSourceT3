@@ -51,6 +51,52 @@ describe('형식 검사', () => {
   })
 })
 
+describe('슈퍼바이징 설정', () => {
+  it('이전 형식은 설정 없이 읽고, 새 양식은 기본값을 끈다', async () => {
+    const old = { schema_version: '1.1', character: { name: '문서 코치', source: '자체 창작' } }
+    expect((await importPersonaJson(JSON.stringify(old))).persona).toEqual(old)
+    expect(emptyPersona('기획자').supervision).toEqual({ mode: 'off', instructions: '', feedback: '' })
+  })
+
+  it('형식이 잘못된 파일을 거절하고 기존 기록을 보존한다', async () => {
+    const rec = await savePersona(yunseo)
+    for (const invalid of [null, [], {}, { mode: 'unknown' }, { mode: 'gentle', instructions: 1 }, { mode: 'strict', feedback: '문'.repeat(501) }]) {
+      await expect(importPersonaJson(JSON.stringify({ ...yunseo, supervision: invalid }))).rejects.toMatchObject({ code: 'INVALID_ARG' })
+    }
+    expect(await listPersonas()).toEqual([rec])
+  })
+
+  it('파일로 내보내고 수정해도 다른 페르소나의 유형에는 영향이 없다', async () => {
+    await ensureSamples()
+    const first = await getPersona('hangyeol')
+    const second = await getPersona('yunseo')
+    expect(first.persona.supervision.mode).toBe('gentle')
+    expect(second.persona.supervision.mode).toBe('strict')
+    const imported = await importPersonaJson(exportPersonaJson(first))
+    expect(imported.persona.supervision).toEqual(first.persona.supervision)
+    await savePersona({ ...imported.persona, supervision: { mode: 'off' } }, { id: imported.id })
+    expect((await getPersona(imported.id)).persona.supervision.mode).toBe('off')
+    expect((await getPersona(first.id)).persona.supervision.mode).toBe('gentle')
+  })
+
+  it('AI 생성 방식 둘 다 직접 선택한 유형, 지시와 피드백 방식을 저장한다', async () => {
+    const supervision = { mode: 'gentle', instructions: '목표부터 확인', feedback: '먼저 강점을 언급' }
+    const params = { name: '문서 코치', supervision }
+    const search = await createPersonaFromSearch(params)
+    const text = await createPersonaFromText({ ...params, text: '문서의 논리 구조와 맞춤법을 살피는 교정자.' })
+    for (const rec of [search, text]) expect((await getPersona(rec.id)).persona.supervision).toEqual(supervision)
+  })
+
+  it('실무의 전문성과 판단 원칙은 반영하고 슈퍼바이징은 작업방에서 결정한다', () => {
+    const prompt = buildPersonaPrompt(yunseo, { use_expertise: true }, '문서 검토')
+    expect(prompt).toContain('과제와 산출물 형식')
+    expect(prompt).toContain(yunseo.character.setting_version)
+    expect(prompt).toContain('출처와 집계 기준')
+    expect(prompt).not.toContain(yunseo.supervision.feedback)
+    expect(prompt).not.toContain(yunseo.supervision.instructions)
+  })
+})
+
 describe('대화용 설명문', () => {
   it('성격이 둘 이상이면 부딪칠 때 고르는 규칙을 넣는다 (제안서: 모순 요소는 맥락에 따라)', () => {
     expect(buildPersonaPrompt(yunseo, null, '')).toContain('성격끼리 부딪치는 상황')

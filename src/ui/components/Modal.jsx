@@ -19,7 +19,7 @@ export function Modal({ open, title, children, actions, onClose }) {
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="card w-full max-w-md p-5 shadow-xl"
+        className="card max-h-[90dvh] w-full max-w-lg overflow-y-auto p-5 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         {title && <h2 className="mb-2 text-base font-bold">{title}</h2>}

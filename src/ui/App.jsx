@@ -2,12 +2,13 @@
  * App.jsx — 화면 주소(라우트) 연결
  * [담당: 곽수호]
  */
+import { lazy, Suspense } from 'react'
 import { Routes, Route } from 'react-router'
 import { AppProvider } from './AppContext.jsx'
 import { Layout, Page, PageHeader } from './components/Layout.jsx'
+import { NewWorkScreen, PersonasScreen } from './screens/WorkScreens.jsx'
 import { HomeScreen } from './screens/HomeScreen.jsx'
 import { CharacterScreen } from './screens/CharacterScreen.jsx'
-import { ChatScreen } from './screens/ChatScreen.jsx'
 import { ChatsScreen } from './screens/ChatsScreen.jsx'
 import { CreateScreen } from './screens/CreateScreen.jsx'
 import { EditScreen } from './screens/EditScreen.jsx'
@@ -16,6 +17,9 @@ import { SetupScreen } from './screens/SetupScreen.jsx'
 import { PrivacyScreen } from './screens/PrivacyScreen.jsx'
 import { WelcomeScreen, WelcomeGate } from './screens/WelcomeScreen.jsx'
 import { KeyVaultProvider } from './KeyVaultContext.jsx'
+
+// 채팅 화면에서만 쓰는 마크다운 처리기는 작업방을 열 때 불러온다.
+const ChatScreen = lazy(() => import('./screens/ChatScreen.jsx').then(({ ChatScreen }) => ({ default: ChatScreen })))
 
 function NotFound() {
   return (
@@ -39,13 +43,15 @@ export function App() {
             }
           >
             <Route index element={<HomeScreen />} />
+            <Route path="new" element={<NewWorkScreen />} />
+            <Route path="personas" element={<PersonasScreen />} />
             <Route path="chats" element={<ChatsScreen />} />
             <Route path="create" element={<CreateScreen />} />
             <Route path="create/form" element={<EditScreen />} />
             <Route path="characters/:id" element={<CharacterScreen />} />
             <Route path="characters/:id/edit" element={<EditScreen />} />
             {/* 대화방 id 는 선택: 없으면 새 대화 (같은 화면을 다시 만들지 않게 한 경로로) */}
-            <Route path="chat/:id/:chatId?" element={<ChatScreen />} />
+            <Route path="chat/:id/:chatId?" element={<Suspense fallback={<Page>불러오는 중…</Page>}><ChatScreen /></Suspense>} />
             <Route path="settings" element={<SettingsScreen />} />
             <Route path="setup" element={<SetupScreen />} />
             <Route path="privacy" element={<PrivacyScreen />} />

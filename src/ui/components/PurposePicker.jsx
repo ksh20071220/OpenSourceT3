@@ -17,7 +17,7 @@ const CATEGORY_DESC = {
 
 /** onSelect(purposeId, customText?) */
 export function PurposePicker({ onSelect }) {
-  const [tab, setTab] = useState('대화')
+  const [tab, setTab] = useState('실무')
   const [custom, setCustom] = useState('')
   const groups = purposesByCategory()
 

@@ -1,16 +1,20 @@
-/*
- * Layout.jsx — 화면 틀: 위 막대 + (휴대폰) 아래 탭 / (컴퓨터) 왼쪽 메뉴
- * [담당: 곽수호]
- */
+// [담당: 곽수호] 작업 메뉴와 페르소나 바로가기
+import { useEffect } from 'react'
 import { NavLink, Outlet, useLocation, Link } from 'react-router'
+import { House, Settings, Folders, UsersRound, Plus, Cable, ChevronRight, UserRound, CircleCheck, FlaskConical } from 'lucide-react'
 import { useApp } from '../AppContext.jsx'
+import { useAsync } from '../hooks.js'
+import { listPersonas } from '../../persona/persona.js'
+import { providerLabel } from '../providerChoice.js'
 import { Icon } from './Icons.jsx'
+import { Avatar } from './Avatar.jsx'
+import { MODE_LABELS } from '../workspace.js'
+import mark from '../../assets/logo.svg?inline'
 
 const NAV = [
-  { to: '/', label: '홈', icon: 'home', end: true },
-  { to: '/chats', label: '대화', icon: 'chat' },
-  { to: '/create', label: '만들기', icon: 'plus' },
-  { to: '/settings', label: '설정', icon: 'settings' },
+  { to: '/', label: '홈', icon: House },
+  { to: '/chats', label: '작업방', icon: Folders },
+  { to: '/personas', label: '페르소나', icon: UsersRound },
 ]
 
 export function ThemeButton() {
@@ -35,86 +39,80 @@ function AccountButton() {
 }
 
 export function Logo() {
-  return (
-    <Link to="/" className="flex items-center gap-2 font-extrabold tracking-tight">
-      <span className="flex size-8 items-center justify-center rounded-xl bg-brand-600 text-sm text-white dark:bg-brand-500 dark:text-stone-950">T3</span>
-      <span>OpenSourceT3</span>
-    </Link>
-  )
+  return <Link to="/" className="flex items-center gap-2.5 text-[19px] font-extrabold tracking-[-0.045em]">
+    <img src={mark} alt="" width="32" height="32" />OpenSourceT3
+  </Link>
+}
+
+function Menu({ mobile, path }) {
+  return <nav className={mobile ? 'mobile-nav' : 'desk-nav'} aria-label={mobile ? '모바일 메뉴' : '주 메뉴'}>
+    {[...NAV, ...(mobile ? [{to:'/settings', label:'설정', icon:Settings}] : [])].map(({to, label, icon:Glyph}) => {
+      const active = (to === '/chats' && path.startsWith('/chat/')) ||
+        (to === '/personas' && (path.startsWith('/characters/') || path.startsWith('/create')))
+      return <NavLink to={to} key={to} className={({isActive}) => isActive || active ? 'selected' : ''}>
+        <Glyph size={mobile ? 21 : 19} strokeWidth={1.85} />{label}
+      </NavLink>
+    })}
+  </nav>
 }
 
 export function Layout() {
   const { pathname } = useLocation()
-  const fullscreen = pathname.startsWith('/chat/') // 대화 화면은 휴대폰에서 탭·위 막대 없이 꽉 차게
-
+  const fullscreen = pathname.startsWith('/chat/')
+  useEffect(() => {
+    if (document.documentElement.scrollTop > 0 && !window.location.hash.endsWith('#account')) window.scrollTo(0, 0)
+  }, [pathname])
+  const { dataVersion, configured, settings, user, readyProviders } = useApp()
+  const { data: people } = useAsync(listPersonas, [dataVersion])
+  const provider = settings.current || readyProviders[0]
+  const Connection = configured ? (provider === 'test' ? FlaskConical : CircleCheck) : Cable
   return (
     <div className="min-h-dvh md:flex">
-      {/* 컴퓨터: 왼쪽 메뉴 */}
-      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r border-stone-200 p-4 md:flex dark:border-stone-800">
-        <div className="mb-6 px-2">
-          <Logo />
+      <aside className={'side-rail' + (fullscreen ? ' in-room' : '')}>
+        <div className="px-2.5"><Logo /></div>
+        <Link to="/new" className="btn btn-primary my-7 w-full"><Plus size={18}/>새 작업</Link>
+        <Menu path={pathname}/>
+        <div className="mt-6 flex min-h-0 flex-col border-t border-stone-200 pt-5 dark:border-stone-800">
+          <div className="mb-2 flex items-center justify-between pl-3 pr-1 text-xs font-semibold text-stone-500 dark:text-stone-400">
+            내 페르소나
+            <Link className="icon-btn size-7" to="/create" aria-label="새 페르소나"><Plus size={16}/></Link>
+          </div>
+          <div className="overflow-y-auto">
+            {people?.map(({id,persona}) => (
+              <Link key={id} to={`/characters/${id}`} className="person-link">
+                <Avatar name={persona.character.name} size="sm" className="size-8"/>
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">{persona.character.name}</p>
+                  <p className="truncate text-xs text-stone-500 dark:text-stone-400">{MODE_LABELS[persona.supervision?.mode] && persona.supervision?.mode !== 'off' ? MODE_LABELS[persona.supervision.mode] : '슈퍼바이징 끔'}</p>
+                </div>
+              </Link>
+            ))}
+          </div>
         </div>
-        <nav className="flex flex-col gap-1">
-          {NAV.map((n) => (
-            <NavLink
-              key={n.to}
-              to={n.to}
-              end={n.end}
-              className={({ isActive }) =>
-                `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
-                  isActive
-                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300'
-                    : 'text-stone-600 hover:bg-stone-200/60 dark:text-stone-400 dark:hover:bg-stone-800'
-                }`
-              }
-            >
-              <Icon name={n.icon} />
-              {n.label}
+        <div className="mt-auto pt-5">
+          <Link className="connect-link" to="/setup">
+            <Connection size={17}/><span className="flex-1">{configured ? providerLabel(provider) : 'AI 연결하기'}</span><ChevronRight size={15}/>
+          </Link>
+          <div className="mt-3 flex items-center">
+            <NavLink to="/settings" className="flex flex-1 items-center gap-2.5 pl-3 text-sm font-medium text-stone-600 hover:text-brand-600 dark:text-stone-300">
+              {user ? <UserRound size={18}/> : <Settings size={18}/>}설정
             </NavLink>
-          ))}
-        </nav>
-        <div className="mt-auto flex items-center gap-1">
-          <ThemeButton />
-          <AccountButton />
+            <AccountButton/><ThemeButton/>
+          </div>
         </div>
       </aside>
-
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* 휴대폰: 위 막대 */}
         {!fullscreen && (
-          <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-stone-200 bg-stone-50/90 px-4 backdrop-blur md:hidden dark:border-stone-800 dark:bg-stone-950/90">
+          <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-stone-200 bg-white/95 px-4 backdrop-blur md:hidden dark:border-stone-800 dark:bg-stone-950/95">
             <Logo />
             <div className="flex items-center">
-              <ThemeButton />
-              <AccountButton />
+              <Link to="/new" className="icon-btn" aria-label="새 작업"><Plus size={21}/></Link>
+              <ThemeButton /><AccountButton />
             </div>
           </header>
         )}
-
-        <main className={`flex-1 ${fullscreen ? '' : 'pb-20 md:pb-0'}`}>
-          <Outlet />
-        </main>
-
-        {/* 휴대폰: 아래 탭 */}
-        {!fullscreen && (
-          <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-stone-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden dark:border-stone-800 dark:bg-stone-900/95">
-            {NAV.map((n) => (
-              <NavLink
-                key={n.to}
-                to={n.to}
-                end={n.end}
-                className={({ isActive }) =>
-                  `flex flex-col items-center gap-0.5 py-2 text-[11px] font-semibold ${
-                    isActive ? 'text-brand-600 dark:text-brand-400' : 'text-stone-500 dark:text-stone-400'
-                  }`
-                }
-              >
-                <Icon name={n.icon} className="size-6" />
-                {n.label}
-              </NavLink>
-            ))}
-          </nav>
-        )}
+        <main className={`min-w-0 flex-1 ${fullscreen ? '' : 'pb-20 md:pb-0'}`}><Outlet /></main>
+        {!fullscreen && <Menu mobile path={pathname}/>}
       </div>
     </div>
   )

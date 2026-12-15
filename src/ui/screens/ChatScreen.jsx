@@ -11,14 +11,18 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
-import { getPersona } from '../../persona/persona.js'
+import { scheduleExample, scheduleHint } from '../../api/schedule.js'
+import { getPersona, specialtyFor } from '../../persona/persona.js'
 import { getPurpose, CRISIS_NOTICE, CUSTOM_PURPOSE_ID } from '../../common/purposes.js'
 import { AppError, ErrCode, isAbortError } from '../../common/errors.js'
 import { apiChat } from '../../api/api.js'
-import { configFor, setCurrentProvider } from '../../common/config.js'
-import { loadHistory, clearHistory, createChat, getChat, updateChat } from '../../memory/memory.js'
+import { configFor, setCurrentProvider, setTestMode } from '../../common/config.js'
+import { loadHistory, clearHistory, createChat, getChat, updateChat, normalizeWork, supervisionMode } from '../../memory/memory.js'
 import { useApp } from '../AppContext.jsx'
-import { useAsync } from '../hooks.js'
+import { useAsync, downloadText } from '../hooks.js'
+import { UserRoundCheck, Download, Clipboard, ArrowUpRight, ChevronDown, Paperclip, PanelRight, X, FlaskConical, ArrowUp, Square, Settings2 } from 'lucide-react'
+import { WorkPanel } from '../components/WorkPanel.jsx'
+import { MODE_LABELS } from '../workspace.js'
 import { Avatar } from '../components/Avatar.jsx'
 import { Icon } from '../components/Icons.jsx'
 import { MessageText } from '../components/MessageText.jsx'
@@ -28,26 +32,32 @@ import { chatUrl, chatRoomUrl, chatTitle, purposeOfChat } from '../chatLinks.js'
 import { ProviderSelect } from '../components/ProviderSelect.jsx'
 import { pickProvider, providerLabel, rememberProvider, rememberedProvider } from '../providerChoice.js'
 
-function Bubble({ role, name, meta, children }) {
-  if (role === 'user') {
-    return (
-      <div className="flex justify-end">
-        <div className="max-w-[80%] rounded-2xl rounded-br-md bg-brand-600 px-4 py-2.5 text-[15px] leading-relaxed text-white dark:bg-brand-500 dark:text-stone-950">
-          {children}
-        </div>
-      </div>
-    )
+function Bubble({ role, name, meta, children, answer }) {
+  const { toast } = useApp()
+  if (role === 'user') return <div className="my-request">{children}</div>
+
+  async function copyAnswer() {
+    try {
+      await navigator.clipboard.writeText(answer)
+      toast('답변을 복사했어요.')
+    } catch {
+      toast('복사 권한을 확인하거나 본문을 선택해 복사해 주세요.', 'error')
+    }
   }
   return (
-    <div className="flex items-start gap-2.5">
-      <Avatar name={name} size="sm" />
-      <div className="min-w-0 max-w-[80%]">
-        <p className="mb-1 text-xs font-semibold text-stone-500 dark:text-stone-400">{name}</p>
-        <div className="rounded-2xl rounded-tl-md bg-white px-4 py-2.5 text-[15px] leading-relaxed shadow-sm ring-1 ring-stone-200 dark:bg-stone-900 dark:ring-stone-800">
-          {children}
+    <div className="flex min-w-0 items-start gap-3">
+      <Avatar name={name} size="sm"/>
+      <div className="min-w-0 flex-1">
+        <p className="mb-1.5 text-sm font-bold">{name}</p>
+        {children}
+        <div className="mt-2 flex flex-wrap items-center gap-1">
+          {meta && <p className="mr-2 text-xs text-stone-500 dark:text-stone-400">{meta}</p>}
+          {answer && <>
+            <button className="icon-btn size-8" aria-label="답변 복사" title="답변 복사" onClick={copyAnswer}><Clipboard size={15}/></button>
+            <button className="icon-btn size-8" aria-label="답변 다운로드" title="답변 다운로드 (.md)"
+              onClick={() => downloadText('작업-결과.md', answer, 'text/markdown;charset=utf-8')}><Download size={16}/></button>
+          </>}
         </div>
-        {/* 어느 회사·모델이 답했는지 (회사를 바꿔 가며 비교할 때 보려고) */}
-        {meta && <p className="mt-1 text-[11px] text-stone-400 dark:text-stone-500">{meta}</p>}
       </div>
     </div>
   )
@@ -67,7 +77,7 @@ export function ChatScreen() {
   const { id, chatId } = useParams()
   const nav = useNavigate()
   const [params] = useSearchParams()
-  const { configured, settings, readyProviders, updateSettings, toastError, refreshData, dataVersion } = useApp()
+  const { configured, settings, readyProviders, updateSettings, toastError, toast, refreshData, dataVersion } = useApp()
   // 이 캐릭터와 대화할 회사: 지금 고른 값 → 이 캐릭터에서 마지막으로 쓴 회사 → 마지막에 쓴 회사 → 첫 회사
   // 고른 값은 캐릭터 id 와 같이 둔다 (다른 캐릭터 대화로 바로 넘어가도 이전 선택이 따라가지 않게)
   const [picked, setPicked] = useState({ id: null, provider: '' })
@@ -76,7 +86,7 @@ export function ChatScreen() {
   const { data: rec, loading } = useAsync(() => getPersona(id), [id, dataVersion])
   // 대화방 주소면 대화방 정보(목적·이름), 새 대화면 null.
   // 어느 대화방의 정보인지 같이 받아 둔다: 주소가 막 바뀐 순간에는 이전 결과가 남아 있어서 "없는 대화방"으로 착각하지 않게
-  const chatKey = `${id}/${chatId || ''}`
+  const chatKey = `${id}/${chatId || '?' + params.toString()}`
   const { data: chatRes, error: chatError } = useAsync(async () => ({ key: chatKey, chat: chatId ? await getChat(id, chatId) : null }), [chatKey, dataVersion])
   const chatLoading = !chatError && chatRes?.key !== chatKey
   const chat = chatLoading || chatError ? null : chatRes.chat
@@ -99,6 +109,42 @@ export function ChatScreen() {
   const [announce, setAnnounce] = useState('') // 화면 읽기 프로그램에 답이 왔다고 알리기
   const abortRef = useRef(null)
   const bottomRef = useRef(null)
+  const fileRef = useRef(null)
+  const panelRef = useRef(null)
+  const manageRef = useRef(null)
+  const [mobile, setMobile] = useState(() => window.matchMedia?.('(max-width: 979px)').matches ?? false)
+  const [panel, setPanel] = useState(!mobile)
+  const [working, setWorking] = useState(false)
+  const [modelTier, setModelTier] = useState('')
+  const [changed, setChanged] = useState(null)
+  const [attaching, setAttaching] = useState(false)
+  const promoted = useRef(null)
+  // 임시 작업방을 저장한 경우에만 같은 패널과 입력을 유지한다. 새 작업방에는 넘기지 않는다.
+  const roomId = chatId && chatId !== promoted.current ? chatId : 'draft'
+  const work = changed?.key === chatKey && (!chat || changed.stamp > chat.updatedAt) ? changed.work : chat?.work || normalizeWork()
+  useEffect(() => {
+    const width = window.matchMedia?.('(max-width: 979px)')
+    const resize = (e) => { setMobile(e.matches); setPanel(!e.matches) }
+    width?.addEventListener?.('change', resize)
+    return () => width?.removeEventListener?.('change', resize)
+  }, [])
+  useEffect(() => {
+    if (!mobile || !panel) return
+    panelRef.current?.focus()
+    const close = (e) => {
+      if (e.key === 'Escape') {
+        setPanel(false)
+        manageRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [mobile, panel])
+  useEffect(() => {
+    setInput('')
+    setModelTier('')
+    if (fileRef.current) fileRef.current.value = ''
+  }, [id, roomId])
   const inputRef = useRef(null)
   // 답을 받는 사이 화면을 떠났거나 다른 대화방으로 옮겼는지 알기 위해 (그러면 끝난 뒤 주소·기록을 건드리지 않는다)
   const keyRef = useRef(chatKey)
@@ -126,10 +172,10 @@ export function ChatScreen() {
     return () => {
       alive = false
     }
-  }, [id, chatId, chatKey, toastError, dataVersion])
+  }, [id, chatId, chatKey, toastError])
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView?.({ block: 'end' })
+    if (messages.length || streaming !== null) bottomRef.current?.scrollIntoView?.({ block: 'end' })
   }, [messages, streaming])
 
   // 화면을 떠나거나 다른 대화방으로 옮기면 받던 답을 멈춘다
@@ -147,12 +193,12 @@ export function ChatScreen() {
       <div className="p-6 text-sm">
         대화방을 불러오지 못했어요.{' '}
         <Link to={`/characters/${id}`} className="font-semibold underline">
-          캐릭터로 돌아가기
+          페르소나로 돌아가기
         </Link>
       </div>
     )
   if (!chatId && (!params.get('p') || !purpose)) return <Navigate to={`/characters/${id}`} replace />
-  if ((loading && !rec) || (chatId && chatLoading && !purpose)) return <div className="p-6">불러오는 중…</div>
+  if ((loading && !rec) || (rec && rec.id !== id) || (chatId && chatLoading && !purpose)) return <div className="p-6">불러오는 중…</div>
   if (!rec) return <Navigate to="/" replace />
   if (chatId && !chat && !chatLoading) return <Navigate to={`/characters/${id}`} replace /> // 지워진 대화방
 
@@ -160,10 +206,68 @@ export function ChatScreen() {
   const busy = streaming !== null
   const customText = purpose.id === CUSTOM_PURPOSE_ID ? purpose.name : ''
 
+  const supervisor = baseline ? null : rec.persona
+  const cfg = configFor(provider, settings)
+  const dualModels = provider !== 'test' && cfg.modelLight && cfg.modelHeavy && cfg.modelLight !== cfg.modelHeavy
+  const tier = (dualModels && modelTier) || purpose.tier
+  const mode = supervisionMode(work, supervisor)
+  const blocked = busy || roomLoading || working || attaching
+
+  async function saveWork(patch) {
+    if (blocked) return false
+    setWorking(true)
+    try {
+      const saved = chatId ? await updateChat(id, chatId, { work: patch })
+        : await createChat(id, { purposeId: purpose.id, title: customText || patch.goal, baseline, work: patch })
+      if (!mountedRef.current || keyRef.current !== chatKey) return false
+      setChanged({ key: id + '/' + saved.chatId, stamp: saved.updatedAt, work: saved.work })
+      if (!chatId) {
+        promoted.current = saved.chatId
+        nav(chatRoomUrl(id, saved.chatId), { replace: true })
+      }
+      refreshData()
+      return true
+    } catch (e) {
+      toastError(e)
+      return false
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  function prefill(text) {
+    if (mobile) setPanel(false)
+    setInput((draft) => draft.trim() ? draft + '\n\n' + text : text)
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }
+
+  async function addFile(e) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || blocked) return
+    if (!/\.(txt|md|csv|tsv)$/i.test(file.name) || file.size > 120000) {
+      return toast('120KB 이하의 TXT, MD, CSV, TSV 파일을 선택하세요.', 'error')
+    }
+    setAttaching(true)
+    try {
+      const content = await file.text()
+      if (!mountedRef.current || keyRef.current !== chatKey) return
+      if (!content.trim() || content.includes('\u0000') || content.includes('\ufffd') || content.length > 30000) {
+        return toast('내용이 있는 UTF-8 텍스트를 3만 자 이내로 준비해 주세요.', 'error')
+      }
+      prefill('[참고 자료 · ' + file.name + ']\n' + content + '\n[자료 끝]\n')
+      toast('입력란에 자료를 넣었어요. 보내기 전에 민감한 정보가 없는지 확인하세요.')
+    } catch {
+      toast('파일을 읽을 수 없어요.', 'error')
+    } finally {
+      setAttaching(false)
+    }
+  }
+
   async function send(e) {
     e?.preventDefault()
     const text = input.trim()
-    if (!text || busy || roomLoading) return
+    if (!text || blocked) return
     // AI 연결이 없으면 대화방을 만들거나 입력을 지우지 않고 바로 알린다
     if (!provider) return toastError(new AppError(ErrCode.NOT_CONFIGURED, 'AI 연결 필요'))
     const prevCount = chatId ? messages.length : 0 // 보내기 전 저장된 메시지 수 (내 메시지가 저장됐는지 볼 때)
@@ -180,11 +284,11 @@ export function ChatScreen() {
       await apiChat({
         personaId: id,
         chatId: cid,
-        purpose,
+        purpose: { ...purpose, tier },
         userText: text,
         baseline,
         signal: ctrl.signal,
-        config: configFor(provider, settings), // 위에서 고른 회사로 보낸다
+        config: cfg, // 위에서 고른 회사와 모델로 보낸다
         // 다른 대화방으로 옮긴 뒤에 늦게 온 조각은 새 대화방 화면에 쓰지 않는다
         onChunk: (c) => keyRef.current === startKey && setStreaming((s) => (s ?? '') + c),
       })
@@ -207,7 +311,10 @@ export function ChatScreen() {
         const reply = saved.at(-1)
         if (sentSaved && reply?.role === 'assistant') setAnnounce(`${name}의 답: ${reply.content.slice(0, 200)}`)
         // 답을 다 받은 뒤에 대화방 주소로 바꾼다 (받는 도중에 바꾸면 화면이 기록을 다시 읽어 입력이 잠깐 사라짐)
-        if (created && saved.length) nav(chatRoomUrl(id, cid), { replace: true })
+        if (created && saved.length) {
+          promoted.current = cid
+          nav(chatRoomUrl(id, cid), { replace: true })
+        }
         inputRef.current?.focus()
       }
       refreshData()
@@ -252,6 +359,9 @@ export function ChatScreen() {
   function startNew() {
     const { pid, custom } = pendingPurpose
     setPendingPurpose(null)
+    promoted.current = null
+    setInput('')
+    setModelTier('')
     nav(chatUrl(id, pid, custom, baseline))
   }
 
@@ -268,6 +378,7 @@ export function ChatScreen() {
   }
 
   function chooseProvider(p) {
+    setModelTier('')
     setPicked({ id, provider: p })
     rememberProvider(id, p) // 이 캐릭터는 다음에도 이 회사로
     updateSettings(() => setCurrentProvider(p)) // 새 캐릭터·만들기 화면의 기본값도 이 회사로
@@ -284,141 +395,109 @@ export function ChatScreen() {
     }
   }
 
+  const from = chatId ? chatRoomUrl(id, chatId) : chatUrl(id, purpose.id, customText, baseline)
+  const roomTitle = chat?.title || purpose.name
+  const specialty = specialtyFor(supervisor, purpose.id)
+  const isBudget = purpose.id === 'work_budget'
+  const planner = !!(specialty && rec.origin === 'preset' && rec.id === 'yuuka' && purpose.id === 'work_planning')
+  const suggestions = planner ? [scheduleExample] : isBudget ? purpose.examples : specialty ? [specialty.prompt, '진행 상황을 점검하고 다음에 끝낼 일 하나를 정해 줘.'] : work.goal ? [
+    '작업 목표와 조건을 바탕으로 지금 할 일을 단계별로 정리해 줘.',
+    '목표에 맞는 초안을 만들어 줘. 부족한 자료는 먼저 질문해 줘.',
+  ] : purpose.examples || []
+
   return (
-    <div className="flex h-dvh flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-stone-200 bg-stone-50/90 px-2 backdrop-blur dark:border-stone-800 dark:bg-stone-950/90">
-        <Link to={`/characters/${id}`} className="icon-btn" aria-label="뒤로">
-          <Icon name="back" />
-        </Link>
-        {/* 휴대폰에서는 아바타를 숨겨 이름·목적 자리를 확보한다 (버튼이 많아서) */}
-        <span className="hidden sm:block">
-          <Avatar name={name} size="sm" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-bold leading-tight">
-            {name}
-            {chat?.title && purpose.id !== CUSTOM_PURPOSE_ID && <span className="font-normal text-stone-500 dark:text-stone-400"> · {chat.title}</span>}
-          </p>
-          {/* 목적을 눌러 바꾼다 */}
-          <button
-            type="button"
-            className="flex max-w-full items-center gap-0.5 truncate text-xs text-stone-500 hover:text-brand-700 disabled:opacity-50 dark:text-stone-400 dark:hover:text-brand-400"
-            onClick={() => setPurposeOpen(true)}
-            disabled={busy || roomLoading}
-            title="목적 바꾸기"
-          >
-            <span className="truncate">
-              {purpose.name}
-              {baseline && ' · 비교용 단순 프롬프트'}
-            </span>
-            <span aria-hidden="true">▾</span>
-            <span className="sr-only">목적 바꾸기</span>
+    <div className="room-shell">
+      <div className="room-main" inert={mobile && panel}>
+        <header className="room-bar">
+          <Link to={chat?.hasWork ? '/chats' : `/characters/${id}`} className="icon-btn shrink-0" aria-label="뒤로"><Icon name="back"/></Link>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-base font-bold" title={roomTitle}>{roomTitle}</h1>
+            <button type="button" onClick={() => setPurposeOpen(true)} disabled={blocked} title="목적 바꾸기"
+              className="flex max-w-full items-center gap-1 text-xs text-stone-500 hover:text-brand-700 dark:text-stone-400">
+              <span className="truncate">{name} · {purpose.name}{baseline && ' · 비교용 단순 프롬프트'}</span><ChevronDown size={14}/>
+              <span className="sr-only">목적 바꾸기</span>
+            </button>
+          </div>
+          {chatId && <>
+            <button className="icon-btn" onClick={() => setRenaming(chat?.title || '')} aria-label="대화방 이름 바꾸기" title="작업방 이름 바꾸기" disabled={blocked}><Icon name="pen"/></button>
+            <button className="icon-btn" onClick={() => setConfirmClear(true)} aria-label="이 대화방 지우기" title="작업방 삭제" disabled={blocked}><Icon name="trash"/></button>
+          </>}
+          <button ref={manageRef} type="button" className="manage-action" onClick={() => setPanel(!panel)} aria-expanded={panel} aria-controls="work-management">
+            <PanelRight size={17}/><span>작업 관리</span>
           </button>
-        </div>
-        <ProviderSelect compact value={provider} onChange={chooseProvider} tier={purpose.tier} disabled={busy} />
-        {chatId && (
-          <button className="icon-btn" onClick={() => setRenaming(chat?.title || '')} aria-label="대화방 이름 바꾸기" title="대화방 이름 바꾸기" disabled={busy}>
-            <Icon name="pen" />
-          </button>
-        )}
-        {chatId && (
-          <button className="icon-btn" onClick={() => setConfirmClear(true)} aria-label="이 대화방 지우기" title="이 대화방 지우기" disabled={busy}>
-            <Icon name="trash" />
-          </button>
-        )}
-      </header>
-
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-5">
-          {purpose.crisis_notice && (
-            <p className="rounded-xl bg-sky-50 p-3 text-xs leading-relaxed text-sky-900 dark:bg-sky-950/40 dark:text-sky-200" role="note">
-              {CRISIS_NOTICE}
-            </p>
-          )}
-          {!configured && (
-            <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-              AI 연결이 아직 안 되어 있어요.{' '}
-              <Link to="/setup" className="font-semibold underline">
-                지금 연결하기
-              </Link>
-            </p>
-          )}
-          {messages.length === 0 && !busy && (
-            <div className="py-10 text-center text-sm text-stone-500 dark:text-stone-400">
-              <Avatar name={name} size="lg" className="mx-auto mb-3" />
-              <p className="font-semibold text-stone-700 dark:text-stone-200">{name}와(과) “{purpose.name}” 대화를 시작해 보세요.</p>
-              {purpose.id !== CUSTOM_PURPOSE_ID && purpose.description && <p className="mt-1">{purpose.description}</p>}
-              {/* 예시 질문: 누르면 입력칸에 채운다 (바로 보내지 않아 고쳐서 보낼 수 있게) */}
-              {purpose.examples?.length > 0 && (
-                <div className="mx-auto mt-4 flex max-w-xl flex-wrap justify-center gap-2">
-                  {purpose.examples.map((ex) => (
-                    <button
-                      key={ex}
-                      type="button"
-                      className="rounded-full border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-700 hover:border-brand-500 hover:text-brand-700 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200 dark:hover:border-brand-400 dark:hover:text-brand-300"
-                      onClick={() => {
-                        setInput(ex)
-                        inputRef.current?.focus()
-                      }}
-                    >
-                      {ex}
-                    </button>
-                  ))}
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="message-area">
+            {purpose.crisis_notice && <p className="rounded-xl bg-sky-50 p-3 text-xs leading-relaxed text-sky-900 dark:bg-sky-950/40 dark:text-sky-200" role="note">{CRISIS_NOTICE}</p>}
+            {!configured && <div className="connect-work">
+              <p>{planner ? '키 없이 테스트하면 작업별 소요 시간과 시작 시각을 이 기기에서 계산해요.' : isBudget ? '키 없이 테스트하면 입력한 원화 금액을 이 기기에서 검산해요.' : 'AI를 연결하거나 예시 답변으로 먼저 체험해 보세요.'}</p>
+              <div className="flex flex-wrap gap-2">
+                <Link to="/setup" state={{ from }} className="btn btn-secondary"><Settings2 size={15}/>AI 연결하기</Link>
+                <button className="btn btn-primary" onClick={() => updateSettings(() => setTestMode(true))}><FlaskConical size={15}/>키 없이 테스트</button>
+              </div>
+            </div>}
+            {!messages.length && !busy && (
+              <div className="empty-room">
+                <Link className="inline-flex" to={`/characters/${id}`} aria-label={name + ' 프로필'}><Avatar name={name} size="lg" className="size-16"/></Link>
+                <h2>{name} · {purpose.id === CUSTOM_PURPOSE_ID ? '직접 설정한 업무' : purpose.name}</h2>
+                <p>{planner ? scheduleHint : isBudget ? '예산과 지출을 한 줄에 하나씩 적거나, 아래 예시를 눌러 수정해 보세요.' : specialty?.description || work.goal || purpose.description}</p>
+                {mode !== 'off' && <button className="mode-indicator" onClick={() => setPanel(true)}><UserRoundCheck size={15}/>{MODE_LABELS[mode]}</button>}
+                <div className="examples">
+                  {suggestions.map((ex) => <button type="button" key={ex} onClick={() => prefill(ex)}><span className="whitespace-pre-line text-left">{ex}</span><ArrowUpRight size={16}/></button>)}
                 </div>
-              )}
-              <p className="mt-4 text-xs">*별표*로 감싸면 행동이나 상황 묘사로 표시돼요.</p>
+              </div>
+            )}
+            {messages.map((m, i) => (
+              <Bubble key={`${m.at}-${i}`} role={m.role} name={name} answer={m.role === 'assistant' && m.content}
+                meta={m.provider ? [providerLabel(m.provider), m.model].filter(Boolean).join(' · ') : ''}>
+                {m.role === 'user' ? <span className="whitespace-pre-wrap">{m.content}</span> : <MessageText text={m.content}/>}
+              </Bubble>
+            ))}
+            {busy && (
+              <Bubble role="assistant" name={name} meta={providerLabel(provider)}>
+                {streaming ? <MessageText text={streaming}/> : <Typing/>}
+              </Bubble>
+            )}
+            <div ref={bottomRef}/>
+            <p className="sr-only" aria-live="polite">{announce}</p>
+          </div>
+        </div>
+        <form onSubmit={send} className="room-composer">
+          <div className="compose-field">
+            <textarea ref={inputRef} rows={2} value={input} aria-label="메시지"
+              placeholder="요청을 입력하거나 참고 자료를 붙여 넣으세요."
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) send(e)
+              }}/>
+            <div className="flex items-center gap-2">
+              <input ref={fileRef} hidden type="file" accept=".txt,.md,.csv,.tsv" onChange={addFile}/>
+              <button className="icon-btn size-9" type="button" disabled={blocked} aria-label="참고 자료 넣기" title="TXT, MD, CSV, TSV 자료 넣기" onClick={() => fileRef.current?.click()}><Paperclip size={18}/></button>
+              <ProviderSelect compact value={provider} onChange={chooseProvider} tier={tier} disabled={blocked}/>
+              {dualModels && <select value={modelTier} aria-label="모델 등급" className="tier-select rounded-lg px-2 py-1.5 text-xs font-semibold" onChange={(e) => setModelTier(e.target.value)} disabled={blocked}>
+                <option value="">기본 · {purpose.tier === 'heavy' ? '고성능' : '저비용'}</option>
+                <option value="light">저비용</option><option value="heavy">고성능</option>
+              </select>}
+              <div className="flex-1"/>
+              {busy ? <button type="button" className="btn btn-secondary size-10 p-0" onClick={() => abortRef.current?.abort()} aria-label="답변 중단"><Square size={16} fill="currentColor"/></button>
+                : <button className="btn btn-primary size-10 p-0" disabled={!input.trim() || blocked} aria-label="보내기"><ArrowUp size={21}/></button>}
             </div>
-          )}
-          {messages.map((m, i) => (
-            <Bubble key={`${m.at}-${i}`} role={m.role} name={name} meta={m.provider ? [providerLabel(m.provider), m.model].filter(Boolean).join(' · ') : ''}>
-              <MessageText text={m.content} />
-            </Bubble>
-          ))}
-          {busy && (
-            <Bubble role="assistant" name={name} meta={providerLabel(provider)}>
-              {streaming ? <MessageText text={streaming} /> : <Typing />}
-            </Bubble>
-          )}
-          <div ref={bottomRef} />
-          <p className="sr-only" aria-live="polite">
-            {announce}
-          </p>
-        </div>
+          </div>
+          <p>{provider === 'test' ? (isBudget || planner) ? '테스트 모드 · 입력값은 기기에서 계산하고 피드백은 예시로 표시합니다.' : '테스트 모드에서는 실제 AI를 호출하지 않고 예시 답변을 표시합니다.' : '전송 전 자료와 고정 메모에 민감한 정보가 없는지 확인하세요.'}</p>
+        </form>
       </div>
-
-      <form onSubmit={send} className="shrink-0 border-t border-stone-200 bg-stone-50 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 dark:border-stone-800 dark:bg-stone-950">
-        <div className="mx-auto flex max-w-3xl items-end gap-2">
-          <textarea
-            ref={inputRef}
-            className="input max-h-40 min-h-11 resize-none"
-            rows={1}
-            value={input}
-            placeholder={`${name}에게 메시지 보내기`}
-            aria-label="메시지"
-            onChange={(e) => {
-              setInput(e.target.value)
-              e.target.style.height = 'auto'
-              e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`
-            }}
-            onKeyDown={(e) => {
-              // 한글 조합 중(isComposing) Enter는 글자 확정이라 보내지 않는다
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) send(e)
-            }}
-          />
-          {busy ? (
-            <button type="button" className="btn btn-secondary size-11 shrink-0 p-0" onClick={() => abortRef.current?.abort()} aria-label="답변 중단" title="답변 중단">
-              <Icon name="stop" />
-            </button>
-          ) : (
-            <button className="btn btn-primary size-11 shrink-0 p-0" disabled={!input.trim() || roomLoading} aria-label="보내기">
-              <Icon name="send" />
-            </button>
-          )}
+      {panel && mobile && <div className="panel-dim" aria-hidden="true" onClick={() => setPanel(false)}/>}
+      <aside className="room-management" ref={panelRef} tabIndex={-1} aria-label="작업 관리" id="work-management" hidden={!panel}
+        role={mobile && panel ? 'dialog' : undefined} aria-modal={mobile && panel || undefined}>
+        <div className="management-head">
+          <h2 className="font-bold">작업 관리</h2>
+          <button className="icon-btn size-8" aria-label="작업 관리 닫기" onClick={() => setPanel(false)}><X size={18}/></button>
         </div>
-      </form>
+        <WorkPanel key={id + '/' + roomId} work={work} persona={supervisor} onSave={saveWork} onRequest={prefill} disabled={blocked}/>
+      </aside>
 
-      <ConfirmModal open={confirmClear} title="이 대화방을 지울까요?" danger confirmText="지우기" onConfirm={clear} onClose={() => setConfirmClear(false)}>
-        “{chatTitle(chat)}” 대화가 지워져요. {name}와(과)의 다른 대화방과 캐릭터는 그대로 남아요.
+      <ConfirmModal open={confirmClear} title="작업방을 삭제할까요?" danger confirmText="지우기" onConfirm={clear} onClose={() => setConfirmClear(false)}>
+        “{chatTitle(chat)}”의 대화와 작업 조건, 할 일이 모두 지워져요. 다른 작업방과 페르소나는 그대로 남아요.
       </ConfirmModal>
 
       <Modal open={purposeOpen} title="목적 바꾸기" onClose={() => setPurposeOpen(false)}>
@@ -445,7 +524,7 @@ export function ChatScreen() {
 
       <Modal
         open={renaming !== null}
-        title="대화방 이름"
+        title="작업방 이름"
         onClose={() => setRenaming(null)}
         actions={
           <>
